@@ -23,11 +23,11 @@
       (problem (message "Noema Git: %s" (or (alist-get 'message problem) problem)))
       ((eq (alist-get 'needsTarget result) t)
        (if output
-           (message "Noema Git: choose an existing Git-tracked .tex file")
+           (message "Noema Git: choose an existing .tex file")
          (run-at-time
           0 nil
           (lambda ()
-            (let ((path (read-file-name "Git-tracked TeX for this note: " (file-name-directory file)
+            (let ((path (read-file-name "TeX source for this note: " (file-name-directory file)
                                         nil t nil
                                         (lambda (candidate)
                                           (or (file-directory-p candidate)

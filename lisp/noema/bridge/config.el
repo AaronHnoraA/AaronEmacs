@@ -2102,7 +2102,7 @@ run in this buffer, or they would end the session shown in that other frame."
          (model (if (and agy (string-empty-p (or requested-model "")))
                     +noema-latex-export-agy-model
                   requested-model))
-         (effort (if git-import "xhigh" (and agy +noema-latex-export-agy-effort)))
+         (effort (if git-import "high" (and agy +noema-latex-export-agy-effort)))
          (base-config (and (member backend +noema--latex-agent-ids)
                            (+agent-acp-config-for backend)))
          (config (and base-config

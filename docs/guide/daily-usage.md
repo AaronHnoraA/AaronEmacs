@@ -574,17 +574,18 @@ display math、代码 fence 或 `#+begin` block 会在写文件前报出明确�
 
 #### Git 更新与合并
 
-在 Noema 笔记里从 Emacs 发起同步。首次运行会尝试使用这篇笔记上次导出的 Git 已跟踪
-`.tex` 路径。没有找到时，在 Emacs 选一次对应的 `.tex`。
+在 Noema 笔记里从 Emacs 发起同步。首次运行会尝试使用这篇笔记上次导出的 `.tex` 路径。
+没有找到时，在 Emacs 选一次对应的 `.tex`。
 
 - `M-x noema-git-update-note` 取上游快照，仅导入当前笔记对应的 LaTeX 改动。
 - `M-x noema-git-update-project` 取一次上游快照，先更新当前笔记，再在后台处理其余关联
   笔记。本地分支可以安全快进时也会更新 checkout。
 - `M-x noema-git-merge` 直接从本地 `HEAD` 导入，适合在你已经手动更新仓库以后使用。
-  加 `C-u` 对项目中的关联笔记执行。
+  加 `C-u` 对项目中的关联笔记执行。普通 TeX 文件使用上次导出快照比较。
 
-Noema 用现有 ACP Agent 转写源码变化，明确的改动直接应用，需要判断的以原位 Ediff 或
-批注显示。当前笔记处理完就恢复编辑。其余任务可通过浮动进度按钮查看，或在 Emacs 运行
+Noema 将 TeX 差异与必要的 Markdown 片段交给 ACP Agent。明确的改动直接应用，具名反馈
+保留为批注，拿不准的改动放入原位 Ediff。当前笔记处理完就恢复编辑。其余任务可通过浮动
+进度按钮查看，或在 Emacs 运行
 `M-x noema-git-update-cancel` 取消。再次导出到 Git 跟踪的 TeX 时，先在 Emacs 审阅差异，
 再写入本地。
 
