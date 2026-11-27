@@ -75,6 +75,12 @@
 (autoload '+noema/publish-build        "noema/bridge/publish" nil t)
 (autoload '+noema/publish-deploy       "noema/bridge/publish" nil t)
 (autoload '+noema/publish-clean        "noema/bridge/publish" nil t)
+(autoload 'noema-git-update-note "noema/bridge/git-latex" nil t)
+(autoload 'noema-git-update-project "noema/bridge/git-latex" nil t)
+(autoload 'noema-git-merge "noema/bridge/git-latex" nil t)
+(autoload 'noema-git-update-cancel "noema/bridge/git-latex" nil t)
+(autoload '+noema--git-latex-review "noema/bridge/git-latex")
+(autoload '+noema--git-latex-review-cancel "noema/bridge/git-latex")
 (autoload 'noema-project-overview "noema-project-overview" nil t)
 (autoload 'noema-history-search "noema-history-search" nil t)
 (autoload 'noema-findings "noema-findings" nil t)
@@ -920,6 +926,8 @@ reconnect without a reload and without losing their in-memory editor state."
             (format "NOEMA_WEB_DIR=%s" (expand-file-name +noema--web-dir))
             (format "NOEMA_RUNTIME_ROOT=%s" (expand-file-name +noema--runtime-root))
             (format "NOEMA_WORKSPACE_ROOT=%s" (expand-file-name +noema--notes-root))
+            (format "NOEMA_MARKDOWN_SYNTAX_REFERENCE=%s"
+                    (expand-file-name "docs/noema/design/syntax.md" user-emacs-directory))
             (format "NOEMA_LANGUAGETOOL_LANGUAGE=%s"
                     (or (bound-and-true-p +languagetool-language) "en-US"))
             (format "NOEMA_LANGUAGETOOL_URL=%s"
@@ -2081,19 +2089,20 @@ run in this buffer, or they would end the session shown in that other frame."
          `((requestId . ,request-id) (text . ,text)))))))
 
 (defun +noema--latex-agent-run (params _client)
-  "Run a LaTeX polish turn through Noema's Emacs ACP boundary."
+  "Run a LaTeX export or Git import turn through Noema's Emacs ACP boundary."
   (require 'tools/agent/acp)
   (let* ((request-id (alist-get 'requestId params))
          (backend (alist-get 'backend params))
          (workdir (alist-get 'workdir params))
          (prompt (alist-get 'prompt params))
          (context-items (alist-get 'contextItems params))
+         (git-import (equal (alist-get 'purpose params) "git-import"))
          (agy (equal backend "agy"))
          (requested-model (alist-get 'model params))
          (model (if (and agy (string-empty-p (or requested-model "")))
                     +noema-latex-export-agy-model
                   requested-model))
-         (effort (and agy +noema-latex-export-agy-effort))
+         (effort (if git-import "xhigh" (and agy +noema-latex-export-agy-effort)))
          (base-config (and (member backend +noema--latex-agent-ids)
                            (+agent-acp-config-for backend)))
          (config (and base-config
@@ -2101,9 +2110,11 @@ run in this buffer, or they would end the session shown in that other frame."
     (unless (and (stringp request-id) (not (string-empty-p request-id))
                  (not (gethash request-id +noema--latex-agent-requests))
                  config (stringp workdir) (file-directory-p workdir)
-                 (file-exists-p (expand-file-name "draft.tex" workdir))
+                 (or (not git-import)
+                     (and (equal backend "codex") (equal model "gpt-5.6-terra")))
+                 (file-exists-p (expand-file-name (if git-import "note.md" "draft.tex") workdir))
                  (stringp prompt) (not (string-empty-p prompt)))
-      (error "Invalid LaTeX ACP export request or unavailable agent"))
+      (error "Invalid LaTeX ACP request or unavailable agent"))
     (let ((deferred (remote-gateway-defer 960))
           buffer subscription progress-subscription)
       (puthash request-id
@@ -2192,6 +2203,10 @@ run in this buffer, or they would end the session shown in that other frame."
  "noema.latex.agent-open" #'+noema--latex-agent-open)
 (remote-gateway-register-method
  "noema.latex.intervene" #'+noema--latex-intervene)
+(remote-gateway-register-method
+ "noema.latex.git-review" #'+noema--git-latex-review)
+(remote-gateway-register-method
+ "noema.latex.git-review-cancel" #'+noema--git-latex-review-cancel)
 
 (defun +noema--clear-process-log-queue ()
   "Cancel and discard deferred web-host diagnostic output."

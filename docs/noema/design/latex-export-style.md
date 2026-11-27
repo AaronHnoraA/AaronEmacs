@@ -295,12 +295,13 @@ host comparison. Final `.tex`/PDF/shared
 files are committed only after two compiler passes and log linting succeed.
 The PDF is always committed; "Keep .tex" in the scope dialog (request field
 `keepTex`) decides whether the `.tex` and its shared files are committed beside
-it.  The last explicit choice is remembered globally in the export state and
-returned by the export defaults; a request that omits the field keeps the `.tex`.
-The same dialog remembers **Include abstract** and **Table of contents** across
-notes after a successful export. Initially the abstract is enabled and the
-contents are disabled. An empty abstract takes no space. The contents list the
-exported headings. Templates can use `{{summary}}` for the abstract text,
+it. After a successful export the host remembers the note's last explicit
+choices for **Keep .tex**, **Include abstract**, **Table of contents**, and
+**Agent polish** in `export-latex.json`. Existing global values seed notes
+without cached choices when upgrading. A request that omits `keepTex` keeps
+the `.tex`. Initially the abstract is enabled and the contents are disabled.
+An empty abstract takes no space. The contents list the exported headings.
+Templates can use `{{summary}}` for the abstract text,
 `{{hasSummary}}` to guard its surrounding environment, and `{{includeToc}}` to
 place their native contents list. Both flags expand to 0 or 1. The Article
 contents use an inset column, semibold section names, hanging subsection
@@ -329,7 +330,7 @@ their page geometry, Latin text styling, headings, colours, and shared macros
 remain the same. An explicit engine in a custom template or export request still
 takes precedence.
 
-## 待定设计｜Git 更新
+## Git 更新
 
 Git 更新把协作者对仓库内 LaTeX 的改动带回对应的 Noema Markdown。Git 仓库、remote
 和 upstream 由现有 checkout 识别，同一套流程适用于不同 Git 托管服务。首次从成功导出的
@@ -363,9 +364,9 @@ Git 更新把协作者对仓库内 LaTeX 的改动带回对应的 Noema Markdown
   TeX 侧。托管服务的审阅侧栏数据需要独立输入。
 
 宿主通过现有文档编辑、提案、批注接口写入。提交前核对正在编辑的笔记版本及原文，遇到版本
-变化就重新比较或交审。Git 更新和 Git 合并共用每篇笔记的导入基线及改动记录，从任一入口
-重跑时复用已有结果及待审提案。切换来源时，如果目标提交不包含上次处理的提交，先提供
-审阅差异。任务结果分别列出已应用、待审、批注、跳过和失败的项目。
+变化就重新比较或交审。Git 更新和 Git 合并共用 `latex-git/state.json` 中每篇笔记的导入
+基线及改动记录，从任一入口重跑时复用已有结果及待审提案。切换来源时，如果目标提交不包含
+上次处理的提交，先提供审阅差异。任务结果分别列出已应用、待审、批注、跳过和失败的项目。
 复用[文档编辑与提案接口](interaction-plan.md)及[批注接口](comments.md)。
 
 ### 进度与编辑
@@ -380,7 +381,9 @@ Git 更新把协作者对仓库内 LaTeX 的改动带回对应的 Noema Markdown
 每篇笔记缓存上次成功导出的路径、模板、模板字段、是否保留 TeX、摘要、目录及 Agent 润色
 选择。清除缓存后使用默认值。已有 Git 关联的输出目标，在其上次生成稿、当前目标和本次生成稿
 之间做三方合并，预览并确认后写入本地。保持只存在于 TeX 的协作改动，也检查导出会写入的
-依赖文件。基线丢失或目标又有变化时重新比较，由用户确认；推送由用户发起。
+依赖文件和 Git 跟踪的 PDF。已有目标缺少基线时在 Emacs 显示完整改动供确认。两边改到
+同一处时显示冲突，可以确认保留冲突文件的当前版本，或处理后重新导出。确认后核对目标文件，
+目标又有变化时重新发起导出。推送由用户发起。
 
 ### 验收
 
