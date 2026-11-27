@@ -332,3 +332,5 @@ Aaron 的原生 ETAF 应用已有主题 token 桥，Noema WebView 也已有 Nigh
 ### 环绕表格的窄窗阅读
 
 425 px 下左、右环绕表都已经应用堆叠样式，旧版的外层锚点高度却仍为零。WebKit 样例中正文进入表格底部以上约 89 px。锚点交还实际块高后，两侧回归均通过。宽窗逐帧记录也显示，编辑时附近正文随块流重排。浮动编辑原型保住了表格顶边，但样例的 CodeMirror 高度图比实际 DOM 高约 160 px，尚需处理源码行的视口定位。Gemini 通过 425 px Day 实图对照，确认表格、正文和原生提示的阅读顺序恢复。检查日志、原型与截图在本机 `.agent/views/etaf-md/round3-table/`。 [排版契约](../../noema/design/rendered-constructs.md#图元定位环绕与自适应尺寸figure-layout)
+
+浮动表格后的原生环境另有一处测量问题。宽窗样例中浏览器已经清浮动，标题的位置正确，轨道仍从约 67 px 之前开始。轨道现在以已挂载的标题与结束组件位置为准。WebKit 回归和 Night 1060 px 的 Gemini 对照均通过。宽窗退出逐格编辑的两条已知回归仍可复现。 [视口契约](../../noema/design/scroll-ownership.md)
