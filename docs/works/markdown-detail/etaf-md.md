@@ -275,3 +275,44 @@ ETAF-MD 用显式变更区间寻找可重用块，扩大到相邻安全边界，
 笔记可声明一个命名构件，为卡片、阅读框、面板和原生提示统一设置默认样式。实例保留各自的标题、正文和覆盖项。声明放在使用位置之后也有效，代码示例和注释不注册定义。属性受对应构件类型限制，未解析的实例保留可读正文。 [当前语法](../../noema/design/syntax.md#reusable-document-components)
 
 在合成笔记中用 WebKit 验证了默认值修改、分栏、非相关环境 DOM 复用、键盘开合与返回源稿后的展开状态，还比较了独立 HTML 的窄窗顺序和横向边界。Node 和 Go 共用的样例、实际 Pandoc 输出覆盖了继承描述、局部覆盖、打印分栏和纯正文回退。`@@hidden` 标记的源稿文字在 HTML 与 LaTeX 中均省略。Gemini 经 `agy` 复审通过了 1060 px 编辑器与 425 px 独立页。分栏内的新构件标签沿用原生标签样式，作者选择 `divider=off` 时通过留白区分列，原生环境的细侧轨和结尾记号保留。样例、截图与审阅存于本机 `.agent/views/etaf-md/noema-components/`。
+
+## Emacs China 发布帖复审（2026-11-27）
+
+复审固定在 ETAF-MD `397cccbbcd0030fa28e0cfe70f1cb1c13ba92d47`（0.3.10）和 Noema `2b2439b`，读取了首帖及其余 22 条回复。实际加载当前 ETAF-MD 后仍枚举到 59 个注册项，其中 53 个可写名称全部出现在前述 Noema 对照表。首帖列出的容器、子项与工作区组件已有对应入口。扩展层的边界是：ETAF 可由宿主注册任意节点的属性、子项和视图函数，Noema 的 `component` 在单篇笔记内复用受类型约束的现有框体与提示块。 [发布帖](https://emacs-china.org/t/etaf-md-emacs-markdown/32194) · [ETAF-MD 注册契约](https://github.com/emacs-taf/etaf-md/blob/397cccbbcd0030fa28e0cfe70f1cb1c13ba92d47/lisp/etaf-md-node.el) · [Noema 构件契约](../../noema/design/syntax.md#reusable-document-components)
+
+### 三层排版与 300 ms 的边界
+
+| 层 | ETAF 的具体做法 | Noema 对应的检查点 |
+| --- | --- | --- |
+| 图表几何 | 单个 QuickJS 工作线程用 Pele 决定节点、标签盒和连线路由，MathJax 另把 TeX 转为 SVG。SVG 色值被展开成 `librsvg` 能直接绘制的值。 | WebView 保留现有图表显示和交互。若要做后台矢量导出，可评估无 DOM 的 SVG 入口，并先核对数学标签、字体、尺寸与纸面输出。 [原生桥接](https://github.com/emacs-taf/etaf-md/blob/397cccbbcd0030fa28e0cfe70f1cb1c13ba92d47/native/bridge.js) |
+| 实际字形测量 | 用 CoreText 的 `CTLineGetTypographicBounds` 或 Pango 布局的逻辑宽度，测量有字体栈、字号和粗斜样式的整段标签。桥接按这几项与文本缓存测量宽度。可移植 Linux 构建缺少 Pango 时可用估算。 | 编辑画面继续以 WebKit、Canvas 和实际 DOM 为测量依据。单独的原生测量器适合服务器导出一类无 WebView 场景，须验证字体回退、标点、粗斜体、链接和中英混排的宽度差。 [原生测量源码](https://github.com/emacs-taf/etaf-md/blob/397cccbbcd0030fa28e0cfe70f1cb1c13ba92d47/native/etaf_md_typeset.c#L431) · [Pango 逻辑与墨迹边界](https://docs.gtk.org/Pango/method.Layout.get_extents.html) |
+| 正文、组件与视口 | ETAF-MD 把行内样式交给 Ebox 的流式排版。EKP 是 Ebox 生态的 Knuth–Plass 实现。新版调整宽度时按需重算表格等依赖宽度的块，普通正文 VDOM 可复用。Ebox 合并重排与发布，目录导航代际可挡掉延迟的旧 resize 对齐。 | Noema 已有混排 Knuth–Plass、字素与标点禁则、Canvas 测量缓存。现在宽度失配时仍会重建带宽度约束的段落条目。可以先测量缩放过程的分词、宽度查询和 DP 分别花多少，再考虑复用与宽度无关的准备结果。标题跳转和尺寸变化相撞时，应以最新动作及其源锚点为准。 [单次重排提交](https://github.com/emacs-taf/etaf-md/commit/27c00b3ef6c41582955092f09a8271f0d0d9f6db) · [目录导航提交](https://github.com/emacs-taf/etaf-md/commit/169975d86052f7e97de66967a952b5ac72c994d6) · [EKP](https://github.com/emacs-taf/ekp) |
+
+在 Apple M2 Max、Emacs 31.1 批处理、源码编译 CoreText 模块的条件下，用新版 `all-syntax.markdown` 做了两组三次独立进程试验。每次使用空盘缓存，两组都实际写出 28 张 Mermaid 和 6 个公式 SVG，无失败。
+
+| 计时区间 | 三次范围 |
+| --- | ---: |
+| 文档已解析，从加载/排队原生出图到最后一个 SVG 落盘，未挂载阅读页 | 270–274 ms |
+| 从创建笔记会话、挂载阅读页到最后一个 SVG 落盘 | 4.05–4.21 s |
+
+第一条接近首帖数字。第二条计入本机批处理挂载阅读页和首次布局，仍以磁盘 SVG 为终点。GUI 首帧、用户可见整页完成，以及 Noema 运行同一图集的耗时都未测。之前 Noema 的 2–4 ms 是普通段落输入时的同步开销，两者度量的是不同操作。 [发布帖计时声明](https://emacs-china.org/t/etaf-md-emacs-markdown/32194/1) · [样例源稿](https://github.com/emacs-taf/etaf-md/blob/397cccbbcd0030fa28e0cfe70f1cb1c13ba92d47/examples/all-syntax.markdown)
+
+### `marmind` 是作者入口，Pele 是可选后端
+
+实跑 ETAF 内置的 Pele 1.13.0 后，Markdown 标题和缩进列表的原文返回 `unsupported-diagram`。同一棵树按 Noema 的归一化方式生成带 `mindmap` 头的 Mermaid 后，Pele 输出包含全部节点的 SVG。Pele 官方以 Mermaid 12.1.0 内置图种为兼容目标，布局和部分配置行为由它自己的实现决定。兼容样例只验证了普通树节点，尚未覆盖 Noema 的数学、宏、配色或导出。 [Pele 兼容说明](https://pele.run/compatibility)
+
+保留 `marmind` 和 `markmind` 有明确的作者侧收益。已有笔记可保留原来的可读缩进、中文和公式，作者可以用熟悉的标题与列表写树，且导出路径已有大纲回退。当前 Noema 会归一化节点并注入所用 KaTeX 宏，再按 Aaron 的静态脑图样式交给 Mermaid.js。通用 `mermaid` 围栏仍是跨工具迁移的常规入口。后端若重新评估，应采用同一份源稿检验节点分组、公式和宏、手动布局、配色、键盘查看和打印。 [Noema 脑图语法](../../noema/design/syntax.md#diagrams-and-figures)
+
+### 配色可以借鉴语义分层
+
+ETAF `auto` 取 Emacs 的 `default`、`shadow`、`link`、`outline-1` 和状态 faces。它从底色混入文字色的 6% 得到面板、8% 得到表头、18% 得到边线，从底色混入语义色的 14% 得到淡状态底色。Pele 的线、节点底、标签和图例系列再映射这套角色。`dark`、`light`、`sepia` 是完整的固定色盘。标题与正文的 1.35:1 区分条件只判断层级差，实际文字对背景的可读性仍需单独验收。 [ETAF 配色源码](https://github.com/emacs-taf/etaf-md/blob/397cccbbcd0030fa28e0cfe70f1cb1c13ba92d47/lisp/etaf-md-theme.el#L214) · [图表角色映射](https://github.com/emacs-taf/etaf-md/blob/397cccbbcd0030fa28e0cfe70f1cb1c13ba92d47/lisp/etaf-md-typeset.el#L436) · [WCAG 文本对比](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html)
+
+Aaron 的原生 ETAF 应用已有主题 token 桥，Noema WebView 也已有 Night 和暖纸调的 Day。实跑 WebKit 读取预设色值时，Day 面板 `#faf7f1` 上，指标用的 `--aaron-accent-sand` 为 4.79:1，普通告警 token 为 4.36:1，原生 `org-env` 的警告色为 4.83:1。这是颜色配对测量，实际组件是否达到目标取决于字号、合成底色和使用位置。可优先在现有主题内整理共同的状态角色，区分供文字用的状态前景、低饱和底面和装饰线。语义图表可跟随相同角色，保留作者显式指定的颜色。字体、原生环境的侧轨、标签和结束记号是视觉基线。 [Aaron 主题桥](../../../lisp/core/aaron-ui/aaron-ui-etaf.el)
+
+### 帖子后续的工程项
+
+- 方向键逐行滚动、按光标精确回源、窄窗表格单调收缩、TTY 高亮清理、一次宽度变动只发布一次，均可定位到源码。定向 Emacs 测试 16 项通过，覆盖这些机制中的尺寸、回源、真实原生出图和 palette/目录行为。Noema 最值得复测的是大图或宽表与键盘同用、缩放后立即点击目录、结构编辑后的源定位。 [方向键提交](https://github.com/emacs-taf/etaf-md/commit/331cedf13419e1195bb1af9ba38f7b00614d984e) · [回源与表格提交](https://github.com/emacs-taf/etaf-md/commit/e563aa036c03674b3060762b6cfb4cdcfcf55215)
+- `etaf-install` 按模块版号、平台和 SHA-256 记录命中缓存。实际下载到的官方 0.3.10 tar 含 `native/manifest.json`，未包含根 Makefile 和 `examples/all-syntax.markdown`，与当前源码 CHANGELOG 的归档描述存在差异。当前源码删除了旧 Mermaid CLI 服务，缺少原生模块时保留围栏源码和可读的公式文本。 [官方包索引](https://etaf.top/packages/archive-contents) · [归档调整提交](https://github.com/emacs-taf/etaf-md/commit/51cf2a9983160229eddbfc1fc85b6b627eb605a6) · [原生渲染架构](https://github.com/emacs-taf/etaf-md/blob/397cccbbcd0030fa28e0cfe70f1cb1c13ba92d47/docs/architecture.md#L51)
+- `etaf-export` 抓取已挂载页面，分成纸页 SVG，再交给 `rsvg-convert` 出矢量 PDF。Noema 现有学术 PDF 从 Markdown 经 Pandoc 与 LaTeX 配版，图表由页面提供 SVG 后转成矢量插图。ETAF 可借鉴的部分是纸张、边距、亮色打印与页码的即时预览，可单独评估屏幕外观导出。论坛的 Doom/straight 自动加载问题在上游源码已有兼容改动，本轮没有用 Doom 复测。 [ETAF PDF 扩展](https://github.com/emacs-taf/etaf-export/tree/6f67adaeeab50c3cadcc682ac651206d4d73195b) · [自动加载修正](https://github.com/emacs-taf/etaf-md/commit/397cccbbcd0030fa28e0cfe70f1cb1c13ba92d47) · [Noema 学术 PDF](../../noema/design/latex-export-style.md)
+
+下一轮可优先选择两条可验证的主线。交互性能用缩窗、放宽、立刻点目录和长卡片滚动的一整条轨迹测主线程开销、DOM 复用与最终源位置。UI 配色用相同一页的 Day 与 Night 核对文字对比、语义色和弱结构线。后台矢量出图适合另做原型评估，收益应由无页面导出和编辑器帧时间的数据支持。Noema 图表、导出、生命周期与大文档定向测试 53/53 通过。原始计时、测试、计算色值及探针在本机 `.agent/views/etaf-md/forum-audit-2026-11-27/`。
