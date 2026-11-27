@@ -328,3 +328,7 @@ Aaron 的原生 ETAF 应用已有主题 token 桥，Noema WebView 也已有 Nigh
 指标趋势、时间线状态、面板状态、Markdown 告警标题和日志的警告前景跟随同一个主题角色。表格选中底面、卡片与分隔线保留各自的层级，焦点线和图表轴仍按用途取色。在 WebKit 独立阅读页的 1060 px 和 425 px 两种宽度，五处警告文字的实际对比分别为 Day 4.51–4.79∶1、Night 9.88–12.66∶1。Day 改动前的最低值是 4.10∶1。样例中正文及原生 WARNING 的字体、字号、字重、行高、颜色、侧轨和结束符与基线一致。
 
 通过 `agy` 调用 `gemini-4-argon-medium`，用 Day 425 px 前后对照与 Night 1060 px 截图复审。审阅确认了跨块状态层级、窄窗文字和原生 `org-env` 的视觉身份，结论为通过。审阅另外提到 Markdown 告警侧线在 Day 和 Night 的相对明度不同。样例、浏览器测量、截图和审阅原文在本机 `.agent/views/etaf-md/round2-palette/`。 [主题角色](../../design/elegant-ui.md#语义角色)
+
+### 环绕表格的窄窗阅读
+
+425 px 下左、右环绕表都已经应用堆叠样式，旧版的外层锚点高度却仍为零。WebKit 样例中正文进入表格底部以上约 89 px。锚点交还实际块高后，两侧回归均通过。宽窗逐帧记录也显示，编辑时附近正文随块流重排。浮动编辑原型保住了表格顶边，但样例的 CodeMirror 高度图比实际 DOM 高约 160 px，尚需处理源码行的视口定位。Gemini 通过 425 px Day 实图对照，确认表格、正文和原生提示的阅读顺序恢复。检查日志、原型与截图在本机 `.agent/views/etaf-md/round3-table/`。 [排版契约](../../noema/design/rendered-constructs.md#图元定位环绕与自适应尺寸figure-layout)
