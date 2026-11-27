@@ -316,3 +316,9 @@ Aaron 的原生 ETAF 应用已有主题 token 桥，Noema WebView 也已有 Nigh
 - `etaf-export` 抓取已挂载页面，分成纸页 SVG，再交给 `rsvg-convert` 出矢量 PDF。Noema 现有学术 PDF 从 Markdown 经 Pandoc 与 LaTeX 配版，图表由页面提供 SVG 后转成矢量插图。ETAF 可借鉴的部分是纸张、边距、亮色打印与页码的即时预览，可单独评估屏幕外观导出。论坛的 Doom/straight 自动加载问题在上游源码已有兼容改动，本轮没有用 Doom 复测。 [ETAF PDF 扩展](https://github.com/emacs-taf/etaf-export/tree/6f67adaeeab50c3cadcc682ac651206d4d73195b) · [自动加载修正](https://github.com/emacs-taf/etaf-md/commit/397cccbbcd0030fa28e0cfe70f1cb1c13ba92d47) · [Noema 学术 PDF](../../noema/design/latex-export-style.md)
 
 下一轮可优先选择两条可验证的主线。交互性能用缩窗、放宽、立刻点目录和长卡片滚动的一整条轨迹测主线程开销、DOM 复用与最终源位置。UI 配色用相同一页的 Day 与 Night 核对文字对比、语义色和弱结构线。后台矢量出图适合另做原型评估，收益应由无页面导出和编辑器帧时间的数据支持。Noema 图表、导出、生命周期与大文档定向测试 53/53 通过。原始计时、测试、计算色值及探针在本机 `.agent/views/etaf-md/forum-audit-2026-11-27/`。
+
+### 窄窗重排与目录回源落实
+
+重排将文本切分与测量结果留在段落缓存，列宽改变后重算断点并按需拆开超长英文串。WebKit 与基线 `2b2439b` 同机交替运行三次，每次切换八次 550–1060 px 的编辑区宽度。各轮记录到 56 次断点求解，遍历的候选边均为 71,064。正文整行字素切分从 56 次降为 0 次，准备阶段累计时间的三轮中位数为 8 ms 到计时分辨率下的 0 ms。Canvas 宽度缓存已热，两边都没有新增测量。最长帧样本在基线为 49–54 ms、改动后为 50–51 ms，本轨迹未建立帧时间收益。
+
+在目录尚未重绘时插入同层标题、缩窗并点击旧目录行，选择从错误的源偏移 4497 改为实际标题位置 4508，标题在视口内。宽表在表内横滚，排序保持页面位置。已处于阅读位置的高卡片在放宽后复用原 DOM，和基线一样，卡片顶在屏幕上的变化约 0.05 px。两边的高卡片和表格组合场景均有一次浏览器 ResizeObserver 通知延迟。独立的滚动回归仍复现已有的左右环绕表格离开时 `scrollTop` 变化。测量样例和日志在本机 `.agent/views/etaf-md/round2-layout/`。 [排版契约](../../noema/design/rendered-constructs.md#正文重排) · [视口契约](../../noema/design/scroll-ownership.md#契约)
