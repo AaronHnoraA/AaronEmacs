@@ -53,7 +53,8 @@ over the provider model.
 | `**x**` / `__x__` | `\textbf{x}` |
 | `*x*` / `_x_` | `\emph{x}` |
 | `` `x` `` | `\texttt{x}` |
-| `[t](url)` / `![t](url)` | `\href{url}{t}` |
+| `[t](url)` | `\href{url}{t}` |
+| `![caption](path){wrap=left width=29%}` | `\includegraphics` in a left `wrapfigure`, sized to 29% of the text width, with a caption |
 | tables / footnotes / definitions / task lists / strikeout | Pandoc-native academic LaTeX |
 | `@@latexmk(name)` | typed, placement-validated LaTeX mark |
 | `@@latexmk(prompt) [instruction]` | an instruction for the polish Agent (`\noemaprompt{…}` in the draft, typeset as nothing); it may override preservation for what it names, and is stripped from the final `.tex` |
@@ -199,7 +200,24 @@ typesetting rather than preventing compilation.
 
 Figure sizes supplied by Markdown or TikZ are ceilings, not permission to run
 off the page. Generated figures and images stay within the current line width
-and page height. A plain `marmind` tree without a browser-rendered SVG becomes
+and page height. Markdown image placement uses the same attributes as the editor,
+including the older `{wrap: right, width: 40%}` spelling. Standalone images are
+centered by default. An explicit alignment places the image against that edge.
+Left and right wrapping applies next to flowing body text. A picture with no
+adjacent paragraph, or in a slide or abstract, uses the requested alignment.
+Standalone and explicitly placed images show their alternative text as a caption.
+
+The host resolves local Markdown image paths from the note, including `./` and
+URL-escaped filenames. Every resolved image is staged under a content-derived
+filename for draft checking and final compilation. Local SVG is converted to PDF
+with the same converter used for rendered diagrams. An unreadable local image is
+reported with its original reference before the repair session. With **Keep .tex**,
+the host publishes the image files beside the `.tex` so it can be compiled away
+from the note. A PDF-only export embeds the images and keeps the source bundle
+temporary. The polish agent is instructed to preserve explicit image placement,
+size, and captions.
+
+A plain `marmind` tree without a browser-rendered SVG becomes
 a nested outline; a failed draw.io conversion keeps its visible label and a
 warning, so neither case turns a missing picture into a broken PDF. PDF wiki
 links keep their visible label, not the private `roam://` identity. A saved
