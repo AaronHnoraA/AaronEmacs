@@ -208,14 +208,20 @@ adjacent paragraph, or in a slide or abstract, uses the requested alignment.
 Standalone and explicitly placed images show their alternative text as a caption.
 
 The host resolves local Markdown image paths from the note, including `./` and
-URL-escaped filenames. Every resolved image is staged under a content-derived
-filename for draft checking and final compilation. Local SVG is converted to PDF
-with the same converter used for rendered diagrams. An unreadable local image is
-reported with its original reference before the repair session. With **Keep .tex**,
-the host publishes the image files beside the `.tex` so it can be compiled away
-from the note. A PDF-only export embeds the images and keeps the source bundle
-temporary. The polish agent is instructed to preserve explicit image placement,
-size, and captions.
+URL-escaped filenames. It preserves portable paths inside the note directory, for
+example `images/framework/clipboard.png`. The `images/<note>/` directory also holds
+generated diagrams and images without a portable source directory. An image
+whose name cannot be used directly, whose export path is already occupied by
+different bytes, or whose format needs conversion gets a content-derived name
+in its export directory. Local SVG is converted to PDF with the same converter
+used for rendered diagrams. An unreadable local image is reported with its
+original reference before the repair session.
+
+Draft checking and final compilation stage the same directory structure. With
+**Keep .tex**, the host publishes the image directories relative to the `.tex` file.
+The `.sty` and `.cls` dependencies belong next to the `.tex` file. A PDF-only export
+embeds the images and keeps the source bundle temporary. The polish agent is
+instructed to preserve explicit image placement, size, and captions.
 
 A plain `marmind` tree without a browser-rendered SVG becomes
 a nested outline; a failed draw.io conversion keeps its visible label and a
