@@ -10462,11 +10462,10 @@ Returns an alist with insertion details or nil otherwise:
         ;; ensures window is selected, thus window-point
         ;; is also updated after insertion.
         (let* ((inhibit-read-only t)
-               (insert-start (if no-focus
-                                 (with-current-buffer shell-buffer
-                                   (point-max))
-                               (agent-shell--display-buffer shell-buffer)
-                               (point-max)))
+               (insert-start (progn
+                               (unless no-focus
+                                 (agent-shell--display-buffer shell-buffer))
+                               (with-current-buffer shell-buffer (point-max))))
                (insert-end nil))
           (with-current-buffer shell-buffer
             (when (and (shell-maker-busy)

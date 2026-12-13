@@ -11,6 +11,20 @@
 (require 'window)
 (defvar +window-buffer-replacement)
 (defvar +agent-view-replacement-windows nil)
+(defvar-local +agent-view-session-buffer nil
+  "Execution buffer represented by this presentation buffer.")
+
+(defun +agent-view-session (buffer)
+  "Return the execution buffer represented by BUFFER."
+  (or (and (buffer-live-p buffer)
+           (buffer-local-value '+agent-view-session-buffer buffer))
+      buffer))
+
+(defun +agent-view--window-for-session (buffer frame)
+  "Find a window for BUFFER's session in FRAME."
+  (seq-find (lambda (window)
+              (eq (+agent-view-session (window-buffer window)) buffer))
+            (window-list frame 'nomini)))
 
 (defun +agent-view--replacement-deletable-p (window _frame)
   "Keep a synchronously replaced execution view through native buffer kill."
@@ -31,14 +45,15 @@
     frame))
 
 (defun +agent-view--agent-window-p (window)
-  (and (window-live-p window) (+agent-acp-agent-buffer-p (window-buffer window))
+  (and (window-live-p window)
+       (+agent-acp-agent-buffer-p (+agent-view-session (window-buffer window)))
        (not (window-parameter window 'aaron-ui-preview))))
 
 (defun +agent-view--editor-window-p (window frame)
   (and (window-live-p window) (eq (window-frame window) frame)
        (not (window-minibuffer-p window))
        (not (window-parameter window 'window-side))
-       (not (+agent-acp-agent-buffer-p (window-buffer window)))))
+       (not (+agent-acp-agent-buffer-p (+agent-view-session (window-buffer window))))))
 
 (defun +agent-view--editor-window (frame)
   "Return FRAME's most recently used editor without displaying anything."
@@ -84,7 +99,7 @@
 (defun +agent-view--previous (window)
   "Capture a non-agent buffer in WINDOW before an explicit embedded display."
   (let ((buffer (window-buffer window)))
-    (unless (+agent-acp-agent-buffer-p buffer)
+    (unless (+agent-acp-agent-buffer-p (+agent-view-session buffer))
       (list buffer (window-point window) (window-start window)))))
 
 (defun +agent-view-embed (buffer window)
@@ -122,8 +137,9 @@ It expires with the restart/resume command and never becomes buffer ownership.")
 
 (defun +agent-view-capture (buffer)
   "Capture BUFFER's current-frame view for a synchronous physical replacement."
-  (when-let* ((window (if (eq (window-buffer (selected-window)) buffer) (selected-window)
-                       (get-buffer-window buffer (selected-frame)))))
+  (when-let* ((window (if (eq (+agent-view-session (window-buffer (selected-window))) buffer)
+                         (selected-window)
+                       (+agent-view--window-for-session buffer (selected-frame)))))
     (unless (window-parameter window 'aaron-ui-preview)
       (list :window window :frame (window-frame window) :kind (+agent-view--kind window)
             :record (copy-sequence (window-parameter window '+agent-view))
@@ -155,7 +171,7 @@ User-created agent splits and windows in other frames are left alone."
                    (+agent-view--agent-window-p selected) selected)
               (seq-find (lambda (candidate)
                           (and (+agent-view--agent-window-p candidate)
-                               (eq (window-buffer candidate) buffer)))
+                               (eq (+agent-view-session (window-buffer candidate)) buffer)))
                         (window-list frame 'nomini))
               (and (not request)
                    (car (sort (seq-filter #'+agent-view--managed-p (window-list frame 'nomini))
@@ -237,23 +253,28 @@ User-created agent splits and windows in other frames are left alone."
   "Hide BUFFER's local view; hiding a background view never changes focus."
   (let* ((selected (selected-window))
          (frame (window-frame selected))
-         (window (if (eq (window-buffer selected) buffer) selected
-                   (get-buffer-window buffer frame)))
+         (window (if (eq (+agent-view-session (window-buffer selected)) buffer) selected
+                   (+agent-view--window-for-session buffer frame)))
          (foreground (eq selected window)))
     (when (window-live-p window)
       (if-let* ((hide (window-parameter window 'aaron-ui-preview-hide-function)))
           (when foreground (funcall hide))
         (let* ((record (window-parameter window '+agent-view))
                (origin (+agent-view-origin-window window))
+               (presentation (window-buffer window))
                (kind (+agent-view--kind window)))
           (set-window-parameter window '+agent-view nil)
           (pcase kind
-            ('popup (+portal-popup-hide-buffer buffer))
+            ('popup (+portal-popup-hide-buffer presentation))
             ('dock (delete-window window))
             (_ (+agent-view--restore-editor window record)))
           (when (and foreground (window-live-p origin) (not (eq origin window)))
             (select-frame-set-input-focus (window-frame origin))
-            (select-window origin)))))))
+            (select-window origin))
+          (when (and (buffer-live-p presentation)
+                     (buffer-local-value '+agent-view-session-buffer presentation)
+                     (not (get-buffer-window presentation t)))
+            (kill-buffer presentation)))))))
 
 (defun +agent-view-abandon (view old-buffer)
   "Release VIEW after a failed physical replacement of OLD-BUFFER.
@@ -261,7 +282,9 @@ Only the still-owned window is repaired; an editor repurposed meanwhile is
 never reclaimed by an old return record."
   (when-let* ((window (plist-get view :window))
               ((window-live-p window))
-              ((eq (plist-get (window-parameter window '+agent-view) :buffer) old-buffer)))
+              ((eq (+agent-view-session
+                    (plist-get (window-parameter window '+agent-view) :buffer))
+                   old-buffer)))
     (let ((record (plist-get view :record)))
       (set-window-parameter window '+agent-view nil)
       (save-selected-window

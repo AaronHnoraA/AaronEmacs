@@ -1003,8 +1003,10 @@ the real agent-shell buffer, so it accepts input and interrupts directly."
 (defun +agent-acp-next-session (&optional count)
   "Show the COUNTth next session tab of this project in the Agent window."
   (interactive "p")
-  (let* ((buffers (+agent-acp--project-buffers +agent-acp-session-root))
-         (index (seq-position buffers (current-buffer))))
+  (let* ((buffer (+agent-view-session (current-buffer)))
+         (root (buffer-local-value '+agent-acp-session-root buffer))
+         (buffers (+agent-acp--project-buffers root))
+         (index (seq-position buffers buffer)))
     (unless buffers
       (user-error "No live agent session in this project"))
     (+agent-acp-show-buffer
@@ -1039,7 +1041,10 @@ the real agent-shell buffer, so it accepts input and interrupts directly."
 
 (defun +agent-acp-command-buffer (&optional buffer)
   "Return BUFFER or the agent buffer of the current context, or signal."
-  (let ((candidate (or buffer (+agent-acp--default-buffer))))
+  (let ((candidate (or (and buffer (+agent-view-session buffer))
+                       (and +agent-view-session-buffer
+                            (+agent-view-session (current-buffer)))
+                       (+agent-acp--default-buffer))))
     (unless (+agent-acp-agent-buffer-p candidate)
       (user-error "No agent session here"))
     candidate))
@@ -3243,15 +3248,22 @@ acp.el starts it at the first request, so every session event checks."
   (when (+agent-acp-agent-buffer-p buffer)
     (with-current-buffer buffer (+agent-acp--watch-lifecycle-h))))
 
+(defcustom +agent-gpu-chat-default nil
+  "Open ordinary Agent Shell sessions in the experimental GPU view.
+The command `+agent-gpu-chat-open' always opens the GPU view explicitly."
+  :type 'boolean
+  :group 'agent-shell)
+
 (defun +agent-acp-show-buffer (buffer)
   "Show agent BUFFER in its project Agent window and hydrate deferred output."
   (unless (+agent-acp-agent-buffer-p buffer)
     (user-error "No live agent buffer"))
   (+agent-acp--install-workspace-tabs buffer)
-  (+agent-view-show buffer)
-  (+agent-acp-touch buffer)
-  (+agent-acp-clear-attention buffer)
-  (+agent-render-flush buffer)
+  (let ((window (+agent-view-show buffer)))
+    (+agent-acp-touch buffer)
+    (+agent-acp-clear-attention buffer)
+    (+agent-render-flush buffer)
+    (+agent-gpu-chat-show-graphically buffer window))
   buffer)
 
 (defun +agent-acp-hide (&optional buffer)
@@ -3263,6 +3275,7 @@ acp.el starts it at the first request, so every session event checks."
   "Open BUFFER at its native approval controls or unanswered form."
   (interactive)
   (let* ((buffer (+agent-acp-command-buffer buffer))
+         (+agent-gpu-chat-default nil)
          (attention (plist-get (+agent-session-snapshot buffer) :attention-kind)))
     (unless (memq attention '(permission input))
       (user-error "This session has no pending approval or question"))
@@ -3650,6 +3663,17 @@ Cancelling, or finding nothing to restore, ends that client."
 (+agent-acp--retire-transcript-workspace)
 
 (require 'tools/agent/appearance)
+(autoload '+agent-gpu-chat-open "tools/agent/gpu-chat" nil t)
+
+(defun +agent-gpu-chat-show-graphically (buffer window)
+  "Publish BUFFER's ETAF chat in a GPU-capable WINDOW."
+  (when (and +agent-gpu-chat-default
+             (window-live-p window)
+             (display-graphic-p (window-frame window)))
+    (with-selected-window window
+      (require 'etaf-gpu)
+      (when (etaf-gpu-available-p buffer)
+        (+agent-gpu-chat-open buffer window)))))
 
 (provide 'tools/agent/acp)
 ;;; tools/agent/acp.el ends here

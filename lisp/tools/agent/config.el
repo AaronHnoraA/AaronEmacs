@@ -844,7 +844,8 @@ accept parentheses and the other characters of ordinary names."
 (defun +agent-shell--resume-command-completion-a (original &rest args)
   "Add the local commands of `+agent-actions' to ORIGINAL's slash completion."
   (let* ((capf (apply original args))
-         (bounds (and (derived-mode-p 'agent-shell-mode)
+         (bounds (and (or (derived-mode-p 'agent-shell-mode)
+                          (buffer-live-p agent-shell-completion--shell-buffer))
                       (agent-shell--completion-bounds "[:alnum:]_-" ?/)))
          (start (and bounds (map-elt bounds :start))))
     (if (and start (agent-shell-completion--command-start-p (1- start)))

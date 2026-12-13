@@ -706,6 +706,13 @@ list/load/resume/fork/steer 能力。Noema 通过显式钩子补充业务 ID、
 每个 buffer 只缓存当前标题栏和输入面板，缓存保留显示属性，释放 Ebox
 布局树。消息正文、Markdown 和原生工具控件继续使用 Agent Shell 渲染器。
 
+在会话内运行 `M-x +agent-gpu-chat-open` 可以体验 ETAF 聊天，图形端默认用
+EGFX。正文使用 ETAF Doc，工具行可展开，审批与问答复用 Agent Shell 的回调。
+编辑缓冲区同步原生草稿，发送和排队沿用 `Cmd-RET` 与 `Cmd-S-RET`，
+文件引用在会话目录中解析。预览关闭时释放订阅和发布计时器。
+输入区的 Transcript 会打开完整会话。完成下方的原生交互、历史、多窗口
+和 Remote 验收后，再把普通会话入口切到新 View。
+
 保留 Agent Shell 现有命令、变量、hooks、会话 buffer 和共享 Agent API。
 创建、恢复、队列、审批、问答、工具、日志、模型选择和 Remote 操作仍走
 Agent Shell 与现有 ACP 层。外层 ETAF 负责消息、工具状态、导航和输入交互，
@@ -742,6 +749,9 @@ Agent Shell 与现有 ACP 层。外层 ETAF 负责消息、工具状态、导航
   工作，正在运行的会话由现有 owner 接管。迟到回调检查其对应的会话或视图
   仍有效后再发布。保留原入口对结束会话和关闭视图的语义。
   [Agent Shell 会话清理](../../site-lisp/agent-shell/agent-shell.el) · [Viewport 退出](../../site-lisp/agent-shell/agent-shell-viewport.el)
+
+当前的预览合并同一段流式文本，在一段结束时用 ETAF Doc 解析。预览只保留最近
+96 条呈现记录，完整对话与回收仍由现有 Agent Shell 会话负责。
 
 ### 验收
 
