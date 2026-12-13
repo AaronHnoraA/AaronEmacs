@@ -9,6 +9,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'aaron-ui-etaf)
+(require 'etaf-doc)
 
 (autoload 'config-board "config-tools" nil t)
 (autoload '+config/ask-agent "tools/agent/config" nil t)
@@ -215,7 +216,7 @@ Run ON-SELECT after jumping when the outline is in a drawer."
                                 (plist-get block :id)))))
                  (etaf-view
                   (box :ref ref :width 'stretch
-                    (expr (etaf-ui-markdown-view-block block env))))))
+                    (expr (etaf-doc-markdown-view-block block env))))))
              blocks))))))))
 
 ;;;###autoload
@@ -233,7 +234,7 @@ label/function pair.  TTY opens the original file."
       (user-error "Not a readable Markdown document: %s" file))
     (if (not (display-graphic-p))
         (find-file-read-only file)
-      (let* ((document (etaf-ui-markdown-parse
+      (let* ((document (etaf-doc-markdown-parse
                         (with-temp-buffer
                           (insert-file-contents file)
                           (buffer-string))))

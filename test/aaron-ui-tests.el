@@ -6,6 +6,12 @@
 (require 'aaron-ui)
 (require 'aaron-ui-board)
 
+(ert-deftest aaron-ui-native-canvas-requires-graphic-display ()
+  (cl-letf (((symbol-function 'display-graphic-p) (lambda (_frame) nil))
+            ((symbol-function 'image-type-available-p)
+             (lambda (_type) (ert-fail "TTY must skip the image backend"))))
+    (should-not (aaron-ui-native-canvas-available-p (selected-frame)))))
+
 (ert-deftest aaron-ui-board-rows-preserve-the-owning-modes-keymap ()
   "Row activation must not replace navigation or a derived board's actions."
   (with-temp-buffer

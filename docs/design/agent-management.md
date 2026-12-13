@@ -665,6 +665,7 @@ shell-maker 的目标名，不更换 buffer、进程或原生 session ID。
 
 | 职责 | 文件 |
 | --- | --- |
+| Agent Shell 原生会话、聊天和 Markdown 实现 | `site-lisp/agent-shell/` |
 | 依赖、Remote 接入与配置登记 | `lisp/tools/agent/config.el` |
 | 物理会话、能力快照、项目池、队列与暖会话回收 | `lisp/tools/agent/acp.el` |
 | 管家调用公共会话的语义接口 | `lisp/tools/agent/api.el` |
@@ -694,6 +695,76 @@ list/load/resume/fork/steer 能力。Noema 通过显式钩子补充业务 ID、
 注意原因、动作和菜单；通用选择器不启动或恢复会话。原生 fork 需要正向能力报告。
 
 `H-A` / `SPC a a` 打开日常管理器；`C-c A S/G/U` 选择同一视图的页签。列表只在可见时合并刷新。Noema 的持久记录仍由其业务视图管理。
+
+## Agent Shell 聊天 UI 重写
+
+保留 Agent Shell 现有命令、变量、hooks、会话 buffer 和共享 Agent API。
+创建、恢复、队列、审批、问答、工具、日志、模型选择和 Remote 操作仍走
+Agent Shell 与现有 ACP 层。外层 ETAF 负责消息、工具状态、导航和输入交互，
+本地配置层持有快捷键、主题与项目接入。界面用原生 Buffer 和真实可编辑区域，
+保持草稿、输入法、撤销、区域选择、补全和文件链接。参考 ETAF Pi 的同 buffer
+多行输入、工具结果按需展开和有界历史视口。
+[ETAF Pi](https://github.com/emacs-taf/etaf-pi) · [UI 公共 API](elegant-ui.md#渲染后端与公共-api) · [本地源码来源](../../site-lisp/AGENT-UPSTREAMS.md)
+
+### 增量渲染
+
+- 从现有 Agent Shell 学习流式合并、局部更新和资源所有权。它用按回合更新的
+  fragment 保存文本区间，在 Markdown 中通过 watermark 跳过已稳定前缀，
+  折叠工具正文在展开时才渲染。沿用现有事件和批次语义，前端集中处理
+  已改动的消息或工具块，稳定块保持身份、折叠与滚动锚点。
+  本地渲染层已有按可见性延后发布和按 buffer 计量的待渲染上限，
+  由 `+agent-render-policy` 和 `+agent-render-cache-max-bytes` 控制。
+  [Markdown 渲染器](../../site-lisp/agent-shell/agent-shell-markdown.el) · [会话事件与刷新](../../site-lisp/agent-shell/agent-shell.el) · [本地延后发布](../../lisp/tools/agent/render.el)
+- 解析使用 ETAF Doc，参考 `etaf-md` 的变化区间合并、边界扩展和块身份复用。
+  流式输入只重解析仍可变化的尾部。表格、列表、代码围栏、链接引用和脚注
+  按依赖范围扩展失效区，不确定时回退到整条消息。收尾后的块树、链接
+  和代码原文须与对完整消息一次解析的结果等价。
+  [ETAF Markdown 架构](https://github.com/emacs-taf/etaf-md/blob/d804e772d793044c9fbfabe67532d6b488d2eb4a/docs/architecture.md) · [源码对照](../works/markdown-detail/etaf-md.md)
+- 以窗口可见范围限制布局和发布成本。缩放、主题变化和宽度变化只失效依赖
+  这些参数的布局。不同窗口各自保存滚动位置，跟随输出只影响原先跟随的窗口。
+  工具输出按需打开现有可搜索 buffer，流回调不发起同步网络或文件 I/O。
+
+### 内存与退出
+
+- 可见布局和渲染缓存按字节或块数设边界。共用会话的多个窗口共用原始内容；
+  离屏的布局、语法高亮和图片可回收，滚回时按需重建。历史从现有会话或
+  转录入口访问，避免为了 UI 再存一份完整历史。图片和大型工具结果延迟加载。
+- 会话、显示窗口和渲染资源各自按 owner 释放。关闭视图时释放订阅、计时器、
+  Runtime、marker、临时 buffer、图片和进程回调。隐藏视图暂停发布和非必要
+  工作，正在运行的会话由现有 owner 接管。迟到回调检查其对应的会话或视图
+  仍有效后再发布。保留原入口对结束会话和关闭视图的语义。
+  [Agent Shell 会话清理](../../site-lisp/agent-shell/agent-shell.el) · [Viewport 退出](../../site-lisp/agent-shell/agent-shell-viewport.el)
+
+### 验收
+
+| 场景 | 对照指标 |
+| --- | --- |
+| 固定 ACP 回放，改变历史长度、分块大小和工具输出体积 | 采样事件到界面发布的 p50/p95、最大停顿、失效与重发布的块数。相同尾部的常态工作量随变化范围增长。 |
+| 反复显示、隐藏、关闭和重开，长时间保持多个会话 | 记录冷启动后的 RSS、GC 后 Lisp 对象、渲染缓存、活跃 Runtime、marker、buffer、计时器与进程。渲染缓存及视图对象在固定负载下达到上限，关闭后未使用的对象可回收。 |
+| macOS Retina、窄／宽窗口、多个窗口显示同一会话、中文输入和 TTY | 校验输入、撤销、草稿、前后滚动、选择复制、工具展开、权限流，以及视图隐藏前后的焦点。实测可见窗口的刷新延迟。 |
+| Remote 工作目录、经 Agent Shell 启动的本机与远端进程、断开与恢复 | 用现有 Remote 和 ACP 测试验证相同命令、路径、权限、会话恢复与清理。再用实际 SSH 会话验证远端文件链接和附件。 |
+
+现有 Markdown 微基准用固定混合内容和相同流式尾部，分别在 16、256、1024 个
+历史块后测量批处理渲染耗时、overlay 数与 GC 后 Lisp 堆估算。用它隔离解析器
+成本，完整 UI 验收另测同样 ACP 输入的显示发布与生命周期。
+[基准脚本](../../test/agent-shell-render-benchmark.el)
+
+2026-12-13 在 macOS Emacs+ 32.0.50 上复测，每组 82 次追加。
+
+| 历史块 | 输入总量 | 追加与渲染 p95 | 保持 buffer 时的 Lisp 堆增量 |
+| --- | ---: | ---: | ---: |
+| 16 | 4,848 B | 1.04 ms | 0.42 MiB |
+| 256 | 53,328 B | 1.14 ms | 4.40 MiB |
+| 1024 | 208,464 B | 1.05 ms | 17.14 MiB |
+
+最大单次耗时 26.49 ms。最大样本关闭 buffer 后进行 GC，估算增量约 3.3 KiB。
+此基准从 `garbage-collect` 的对象计数估算 Lisp 堆，Cocoa 重绘与进程 RSS 在
+完整 UI 测试时另行采样。
+
+```sh
+emacs --batch -Q -L site-lisp/agent-shell -l test/agent-shell-render-benchmark.el
+make agent-remote-test
+```
 
 ## 已知差距
 

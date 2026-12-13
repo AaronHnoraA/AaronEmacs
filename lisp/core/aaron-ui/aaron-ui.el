@@ -28,6 +28,14 @@
 
 (require 'kanagawa-themes)
 
+(defun aaron-ui-native-canvas-available-p (&optional frame)
+  "Return non-nil if FRAME can use Emacs Native Canvas images.
+FRAME defaults to the selected frame.  This checks the running build's
+Canvas image support and refresh API."
+  (and (display-graphic-p frame)
+       (fboundp 'canvas-refresh)
+       (image-type-available-p 'canvas)))
+
 (defconst aaron-ui-wave-custom-colors
   '((fg "#EEF3FF")
     (fg-dim "#E0E8FF")

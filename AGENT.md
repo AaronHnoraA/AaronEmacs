@@ -570,6 +570,13 @@ Transient remains the command-menu surface. Existing simple
 read-only reports may keep `aaron-ui-board`. The contracts and entry points are
 in `docs/design/elegant-ui.md` and `docs/guide/settings-cookbook.md`.
 
+Use ETAF Doc's public Markdown APIs. Keep ordinary UI in a native buffer,
+with event-driven updates and bounded viewports. Use Emacs Native Canvas
+for components that need dynamic pixels. Evaluate EGFX separately for
+GPU-intensive surfaces or native WebViews. Read the current ETAF manual,
+and check macOS Retina, multiple windows, CJK input, and long sessions
+before replacing an existing interface.
+
 ## Performance Diagnostics
 
 For runtime or Noema performance work, start from the existing performance
@@ -627,6 +634,8 @@ When changing user-facing shortcuts, update the relevant docs, usually
   `aaron-package-register-vc`; do not scatter raw `package-vc-install` calls.
 - Package recovery and lock audit must keep working without loading the whole
   `init.el`; bootstrap logic belongs in `bootstrap.el` and `package-lock.el`.
+- Repository-owned Agent Shell lives in `site-lisp/agent-shell`.
+  Record upstream provenance in `site-lisp/AGENT-UPSTREAMS.md`.
 - System dependencies such as `rg`, `git`, `latexmk`, `dvisvgm`, `hunspell`,
   `gls`, language servers, and local build chains are not Emacs package deps.
 

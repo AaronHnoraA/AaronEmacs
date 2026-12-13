@@ -33,6 +33,27 @@ buffer 和会话。ETAF View 的 Runtime 由浮窗承载层挂载和释放。标
 TTY 入口退回普通 buffer。隐藏保留页签与筛选状态，并停止页面自动刷新；关闭
 结束共享 buffer。任务页签打开原生管理器时先隐藏浮窗，再在主 frame 显示管理器。
 
+## 渲染后端与公共 API
+
+| 用途 | 默认 API |
+| --- | --- |
+| 普通界面、列表、按钮、布局 | `etaf-view`、`etaf-define-component`、ETAF Runtime 和 ETAF UI 公共组件。Ebox 与 ECSS 承载布局和样式。 |
+| 状态与主题 | `etaf-ref`、`etaf-set-value`、`aaron-ui-etaf-provide-theme`。应用持有业务状态，ETAF 接收渲染需要的状态。 |
+| 编辑与窗口 | 原生 Buffer、Window、Keymap 和 Minibuffer，保留输入法、选择、撤销、搜索与项目上下文。 |
+| Markdown | `etaf-doc-markdown-parse`、`etaf-doc-markdown-view-block`。应用控制解析时机、缓存和链接动作。 |
+| 自由绘制、动画与动态像素 | `aaron-ui-native-canvas-available-p` 按 frame 检查，`create-image` 的 `canvas` 类型与 `canvas-refresh`。刷新时传入实际挂在 buffer 上的 image spec。 |
+| GPU 密集图形、完整 Web 应用 | 按需评估 EGFX 的 GPU 与原生 WebView。ETAF GPU surface 有独立接口和生命周期。 |
+
+新 UI 按事件更新可见内容，合并突发事件，I/O 走异步。画布按组件或视口
+控制像素大小。Cocoa 上的 Canvas 刷新会复制源位图，大面积频繁更新要按
+实际显示尺寸验证。浏览器引擎、Electron、Qt 与 EAF 需要独立的兼容性
+或测量依据。开发前查看当前官方 API 和示例。替换已有应用前比较功能和
+性能，并验证 macOS Retina、多窗口、中文输入法与长会话。
+[ETAF 官网](https://etaf.top/zh-cn/) · [增量更新与发布](https://etaf.top/zh-cn/incremental-updates-and-publication/) · [GPU 画布](https://etaf.top/zh-cn/gpu-surfaces/) · [ETAF Doc](https://etaf.top/packages/etaf-doc/)
+
+依赖通过 ETAF 官方包归档安装。本次验证使用 ETAF 0.3.25、ETAF UI 0.3.21、
+ETAF Doc 0.1.2、Ebox 3.1.19 和 ECSS 0.1.5。
+
 ## 契约
 
 - **C1** Aaron UI 是 Emacs 自建界面的颜色来源。ETAF UI 组件从
@@ -47,9 +68,9 @@ TTY 入口退回普通 buffer。隐藏保留页签与筛选状态，并停止页
   需持续运行的应用由调用方显式管理 session。
 - **C4** Config 管理直接使用原生 Customize；注册表、校验、应用与存储由
   Config 后端负责，不另建设置界面。
-- **C5** ETAF、ETAF UI 和 posframe 在启动时只登记包与命令；首次打开相关
+- **C5** ETAF、ETAF UI、ETAF Doc 和 posframe 在启动时只登记包与命令；首次打开相关
   页面或浮窗时才加载实现。
-- **C6** Markdown 文档浮窗在打开时读取并解析本地文档，使用 ETAF UI 的
+- **C6** Markdown 文档浮窗在打开时读取并解析本地文档，使用 ETAF Doc 的
   Markdown 渲染器、目录和滚动容器；链接跳到本页标题或打开对应文档。
   `config-manual-panel` 展示仓库现有的 Config 设计文档，TTY 打开原文件。
 - **C7** 启动 Dashboard 的 `[config]` 仍调用原生 `config-board`，设置的
@@ -107,7 +128,8 @@ TTY 入口退回普通 buffer。隐藏保留页签与筛选状态，并停止页
 
 ## 待定设计
 
-暂无。
+Agent Shell 聊天 UI 的渲染与性能要求见
+[Agent 管理](agent-management.md#agent-shell-聊天-ui-重写)。
 
 ## 语义角色
 

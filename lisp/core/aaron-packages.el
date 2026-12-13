@@ -38,6 +38,34 @@ Each element is a cons cell of the form (PACKAGE . SPEC).")
   '(use-package)
   "Packages managed specially during bootstrap and omitted from lock export.")
 
+(defconst aaron-package-vendored
+  '((agent-shell . "site-lisp/agent-shell"))
+  "Repository-owned package descriptors, keyed by package name.")
+
+(defun aaron-package--load-vendored-descriptors ()
+  "Prefer repository-owned packages over copies found in ELPA."
+  (pcase-dolist (`(,package . ,relative-directory) aaron-package-vendored)
+    (let ((descriptor (package-load-descriptor
+                       (expand-file-name relative-directory user-emacs-directory))))
+      (unless descriptor
+        (error "Missing vendored package descriptor for %s" package))
+      (setcdr (assq package package-alist) (list descriptor)))))
+
+(defun aaron-package-initialize-once ()
+  "Initialize package.el with the repository-owned package sources."
+  (unless package--initialized
+    (dolist (entry aaron-package-vendored)
+      (setf (alist-get (car entry) package-pinned-packages) "site-lisp"))
+    ;; A quickstart generated before vendoring may refer to an ELPA checkout.
+    (setq package-quickstart-file
+          (expand-file-name "var/package-quickstart.el" user-emacs-directory))
+    (advice-add 'package-load-all-descriptors :after
+                #'aaron-package--load-vendored-descriptors)
+    (unwind-protect
+        (package-initialize)
+      (advice-remove 'package-load-all-descriptors
+                     #'aaron-package--load-vendored-descriptors))))
+
 (defconst aaron-package-bootstrap-min-installed-count 3
   "Installed package count threshold that marks an environment as already set up.")
 
@@ -196,6 +224,15 @@ The result is a plist with `:version', `:packages', and `:vc-packages'."
   "Return the first package descriptor for PKG from `package-alist'."
   (cadr (assq pkg package-alist)))
 
+(defun aaron-package-vc-install-order (entries)
+  "Return lock ENTRIES with Agent Shell Fork Tree installed last.
+This gives package-vc the pinned ACP, shell-maker and markdown-mode
+before it activates and compiles Fork Tree against the vendored package."
+  (let ((fork-tree (assq 'agent-shell-fork-tree entries)))
+    (if fork-tree
+        (append (remq fork-tree entries) (list fork-tree))
+      entries)))
+
 (defun aaron-package--vc-package-p (pkg)
   "Return non-nil when PKG is installed as a VC package."
   (let ((desc (aaron-package--package-desc pkg)))
@@ -205,7 +242,8 @@ The result is a plist with `:version', `:packages', and `:vc-packages'."
   "Return installed third-party packages in stable order."
   (let ((pkgs nil))
     (dolist (entry package-alist)
-      (unless (memq (car entry) aaron-package-core-packages)
+      (unless (or (memq (car entry) aaron-package-core-packages)
+                  (assq (car entry) aaron-package-vendored))
         (push (car entry) pkgs)))
     (sort pkgs
           (lambda (a b)
@@ -220,8 +258,9 @@ The result is a plist with `:version', `:packages', and `:vc-packages'."
                            (and (boundp 'package-vc-selected-packages)
                                 (copy-tree package-vc-selected-packages))))
       (pcase-let ((`(,name . ,spec) entry))
-        (setq merged (assq-delete-all name merged))
-        (push (cons name spec) merged)))
+        (unless (assq name aaron-package-vendored)
+          (setq merged (assq-delete-all name merged))
+          (push (cons name spec) merged))))
     (sort merged
           (lambda (a b)
             (string< (symbol-name (car a))
@@ -345,7 +384,7 @@ Return a plist suitable for batch checks."
             :error)))))
     (when (boundp 'package-vc-selected-packages)
       (require 'package-vc)
-      (dolist (entry package-vc-selected-packages)
+      (dolist (entry (aaron-package-vc-install-order package-vc-selected-packages))
         (pcase-let ((`(,pkg . ,spec) entry))
           (unless (package-installed-p pkg)
             (condition-case err

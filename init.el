@@ -24,10 +24,8 @@
 ;; =========================
 ;; 同步 shell PATH 到 Emacs（macOS 必备）
 ;; =========================
-(defun aaron-package-initialize-once ()
-  "Initialize package.el if needed."
-  (unless package--initialized
-    (package-initialize)))
+(add-to-list 'load-path (locate-user-emacs-file "lisp/core/"))
+(require 'aaron-packages)
 
 (defun aaron-ensure-use-package-installed ()
   "Install `use-package' when missing."
@@ -138,7 +136,6 @@
 (let* ((dir (locate-user-emacs-file "lisp"))
        (vendored-dir (locate-user-emacs-file "site-lisp/vendored")))
   (add-to-list 'load-path (file-name-as-directory dir))
-  (add-to-list 'load-path (file-name-as-directory (expand-file-name "core" dir)))
   (add-to-list 'load-path (file-name-as-directory (expand-file-name "remote" dir)))
   (add-to-list 'load-path (file-name-as-directory (expand-file-name "core/aaron-ui" dir)))
   (add-to-list 'load-path (file-name-as-directory vendored-dir)))
@@ -186,7 +183,6 @@ moves while a Noema host started from the old layout is still running."
               (error-message-string err))
       :error))))
 
-(require 'aaron-packages)
 (aaron-package-bootstrap-from-lock-if-needed)
 
 (defun aaron/reload-init ()

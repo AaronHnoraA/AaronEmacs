@@ -55,7 +55,7 @@
   "The Config manual has a contents list and a scrollable document body."
   (let* ((file (expand-file-name "docs/design/config-management.md"
                                  user-emacs-directory))
-         (document (etaf-ui-markdown-parse
+         (document (etaf-doc-markdown-parse
                     (with-temp-buffer
                       (insert-file-contents file)
                       (buffer-string))))
@@ -79,7 +79,7 @@
   "Wide documents center the two columns. Narrow readers use an outline drawer."
   (let* ((paragraphs (mapconcat #'identity (make-list 20 "Reading body.") "\n\n"))
          (source (concat "# Heading\n\n" paragraphs "\n\n## Later\n\n" paragraphs))
-         (document (etaf-ui-markdown-parse source))
+         (document (etaf-doc-markdown-parse source))
          (entry (etaf-ref (list :document document :file "example.md")))
          (buffer (etaf-mount "*Aaron Document Measure Test*"
                              (etaf-view (aaron-ui-docs-page :entry entry))
@@ -160,7 +160,7 @@
          (source (with-temp-buffer
                    (insert-file-contents file)
                    (buffer-string)))
-         (document (etaf-ui-markdown-parse source))
+         (document (etaf-doc-markdown-parse source))
          (entry (etaf-ref (list :document document :file file
                                 :title "Emacs · Noema 文档")))
          (buffer (etaf-mount

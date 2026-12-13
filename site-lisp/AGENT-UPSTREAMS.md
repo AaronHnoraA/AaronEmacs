@@ -1,15 +1,19 @@
 # Shared agent implementation sources
 
-Emacs owns these complete source trees and their load paths through
-`lisp/tools/agent/upstream.el`. Noema consumes them through the shared agent
-layer. Keep the original licenses, source and supporting files intact.
+Emacs owns these source trees. `aaron-package-initialize-once` exposes
+Agent Shell to package.el, and `lisp/tools/agent/upstream.el` loads gptel and
+Magent. Noema consumes them through the shared agent layer. Keep their
+original licenses and preserve upstream tests when updating the sources.
 
 | Directory | Source | Revision |
 | --- | --- | --- |
 | `gptel/` | https://github.com/karthink/gptel | `ec25a41fb8bebf5ea08341a9d8c70c0ee907ee23` |
 | `magent/` | https://github.com/Jamie-Cui/magent | upstream base `412a12cbe9151d11eb66ce3dbdd893324fb36825`, with the existing audited local integration |
+| `agent-shell/` | https://github.com/xenodium/agent-shell | upstream base `1cfb5697e8410485f317967c3c67a05d0eb0645f` (0.87.10), with local package metadata and generated autoloads |
 
-These trees were transferred intact from Noema. agent-shell, acp.el,
-shell-maker and agent-shell-fork-tree remain pristine, pinned package-vc
-dependencies declared in `lisp/tools/agent/config.el` and `package-lock.el`.
-ECA is a source study and is not a runtime dependency.
+Keep generic Agent Shell fixes in `site-lisp/agent-shell/` when they belong
+to its implementation. Keep the ETAF view and local configuration in the
+Emacs integration layer. ACP, shell-maker and agent-shell-fork-tree are
+pinned package-vc dependencies. Update Agent Shell's package descriptor
+alongside its source header and regenerate its autoloads with
+`loaddefs-generate` when changing autoloaded commands.

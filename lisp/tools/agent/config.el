@@ -59,8 +59,6 @@
                       "73940c8905b930b2386c1d2e355cf44c0feabfb2")
 (aaron-package-ensure-vc 'shell-maker "https://github.com/xenodium/shell-maker"
                       "fc5fd0ef732f816c38fa4840e988eaa6707839e7")
-(aaron-package-ensure-vc 'agent-shell "https://github.com/xenodium/agent-shell"
-                      "1cfb5697e8410485f317967c3c67a05d0eb0645f")
 (aaron-package-ensure-vc 'agent-shell-fork-tree "https://github.com/roife/agent-shell-fork-tree"
                       "c0a61ff6a3ceae53473a8533a06cb7648297d5eb")
 

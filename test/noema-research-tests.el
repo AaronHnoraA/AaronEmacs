@@ -1272,9 +1272,9 @@ BODY sees `calls' (newest first) and `callbacks' for prepare responses."
 
 
 (ert-deftest noema-loads-package-managed-agents-and-embedded-composition ()
-  (dolist (library '("agent-shell" "acp" "shell-maker"))
+  (dolist (library '("acp" "shell-maker"))
     (should (file-in-directory-p (locate-library library) package-user-dir)))
-  (dolist (library '("gptel" "magent-agent-shell"))
+  (dolist (library '("agent-shell" "gptel" "magent-agent-shell"))
     (let ((path (file-truename (or (locate-library library)
                                    (ert-fail (format "Missing %s" library))))))
       (should (string-prefix-p

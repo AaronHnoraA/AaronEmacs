@@ -17,10 +17,14 @@
 
 (ert-deftest +agent-render-uses-unmodified-package-implementations ()
   (dolist (entry '((agent-shell . agent-shell) (acp . acp-make-client) (shell-maker . shell-maker-start)))
-    (let ((source (locate-library (symbol-name (car entry)))))
+    (let* ((package (car entry))
+           (source (locate-library (symbol-name package)))
+           (directory (if (eq package 'agent-shell)
+                          (locate-user-emacs-file "site-lisp/agent-shell/")
+                        package-user-dir)))
       (should source)
-      (should (file-in-directory-p source package-user-dir))
-      (should (file-in-directory-p (symbol-file (cdr entry)) package-user-dir))))
+      (should (file-in-directory-p source directory))
+      (should (file-in-directory-p (symbol-file (cdr entry)) directory))))
   (should-not (fboundp 'agent-shell--defer-output-render))
   (should-not (boundp 'agent-shell-output-render-policy)))
 
