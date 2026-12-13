@@ -2,10 +2,14 @@
 
 (require 'cl-lib)
 (require 'map)
+(require 'ring)
 (require 'aaron-ui-etaf)
 (require 'etaf-doc)
 (require 'tools/agent/acp)
 (require 'agent-shell-list-edit)
+
+(declare-function +agent-last-reply "tools/agent/menu" (&optional buffer))
+(autoload '+agent-last-reply "tools/agent/menu")
 
 (cl-defstruct +agent-gpu-chat
   backend views entries draft status chrome permissions questions
@@ -17,10 +21,14 @@
 (defvar-local +agent-gpu-chat--session nil)
 (defvar-local +agent-gpu-chat--history nil)
 (defvar-local +agent-gpu-chat--window nil)
+(defvar-local +agent-gpu-chat--prompt-history nil)
 (defconst +agent-gpu-chat--history-page-size 24000)
 (defconst +agent-gpu-chat--stream-block-size 4096)
 (defvar +agent-gpu-chat--views nil)
 (defvar +agent-gpu-chat--split-timer nil)
+
+(define-minor-mode +agent-gpu-chat-mode
+  "Expose Agent Shell commands in this ETAF conversation.")
 
 (defun +agent-gpu-chat--menu-key ()
   "Open the native session menu outside the composer."
@@ -220,6 +228,7 @@
            (etaf-set-value (+agent-gpu-chat-draft chat) input))))
       ('input-submitted
        (+agent-gpu-chat--seal chat)
+       (+agent-gpu-chat--reset-prompt-history chat)
        (setf (+agent-gpu-chat-replied chat) nil)
        (+agent-gpu-chat--append chat "You" (map-elt data :prompt))
        (etaf-set-value (+agent-gpu-chat-status chat) "Running"))
@@ -341,8 +350,7 @@
         (unless (agent-shell--prompt-input-start)
           (user-error "Agent Shell is still preparing its input"))
         (if override (agent-shell-submit-override) (agent-shell-submit))
-        (when (buffer-live-p backend)
-          (etaf-set-value (+agent-gpu-chat-draft chat) (+agent-gpu-chat--native-input)))))))
+        (+agent-gpu-chat--sync-native-draft (list (cons :buffer backend)))))))
 
 (defun +agent-gpu-chat--submit (chat &optional override)
   "Submit CHAT's current editor value using its native routing."
@@ -375,7 +383,7 @@
     (let ((start (line-beginning-position)))
       (if (<= (- (point) start) 512) start (point)))))
 
-(defun +agent-gpu-chat--history-page (chat history direction)
+(defun +agent-gpu-chat--history-page (chat history direction &optional query)
   "Read a page of CHAT into HISTORY, moving in DIRECTION."
   (when-let* ((runtime (etaf-runtime-for-buffer (current-buffer)))
               ((etaf-text-input-active-p runtime)))
@@ -384,38 +392,54 @@
     (with-current-buffer (+agent-gpu-chat-backend chat)
       (+agent-render-flush)
       (let* ((size +agent-gpu-chat--history-page-size)
-             (bottom (or (and (markerp (car comint-last-prompt))
-                              (marker-position (car comint-last-prompt)))
-                         (point-max)))
+             (bottom (+agent-gpu-chat--transcript-end))
+             (match (and (consp direction) (cdr direction)))
+             (match-start (and match (+agent-gpu-chat--history-boundary match bottom)))
              (end (pcase direction
-                    (`(match . ,position) (min bottom (+ position (/ size 2))))
+                    (`(match . ,position) (min bottom (+ (max match-start position) size)))
                     ('earlier (or (plist-get old :start) bottom))
                     ('later (let ((next (+ (plist-get old :end) size)))
                               (if (>= next bottom) bottom
                                 (+agent-gpu-chat--history-boundary next bottom))))
                     (_ bottom)))
-             (start (if (eq direction 'later) (plist-get old :end)
-                      (+agent-gpu-chat--history-boundary (- end size) bottom)))
+             (start (cond (match-start match-start)
+                          ((eq direction 'later) (plist-get old :end))
+                          (t (+agent-gpu-chat--history-boundary (- end size) bottom))))
              (markdown (agent-shell--buffer-markdown-substring start end)))
         (etaf-set-value history
                         (list :start start :end end :earlier (> start (point-min))
                               :later (< end bottom) :markdown markdown
+                              :match match :query query
                               :entry (make-+agent-gpu-chat-entry
                                       :body (etaf-ref (etaf-doc-markdown-parse markdown)))))))))
 
+(defun +agent-gpu-chat--transcript-end ()
+  "Return the end of the backing transcript, before the editable draft."
+  (or (and (markerp (car comint-last-prompt))
+           (marker-position (car comint-last-prompt)))
+      (point-max)))
+
 (defun +agent-gpu-chat--search (chat history)
   "Find a literal string in CHAT and open the page containing its last occurrence."
-  (let* ((query (read-string "Find in conversation: "))
-         (match (unless (string-empty-p query)
-                  (with-current-buffer (+agent-gpu-chat-backend chat)
-                    (+agent-render-flush)
-                    (save-excursion
-                      (goto-char (or (and (markerp (car comint-last-prompt))
-                                          (marker-position (car comint-last-prompt)))
-                                     (point-max)))
-                      (search-backward query nil t))))))
-    (unless match (user-error "No match in conversation"))
-    (+agent-gpu-chat--history-page chat history (cons 'match match))))
+  (let ((query (read-string "Find in conversation: ")))
+    (unless (string-empty-p query)
+      (+agent-gpu-chat--find-match chat history query -1))))
+
+(defun +agent-gpu-chat--find-match (chat history query direction &optional previous)
+  "Find QUERY relative to PREVIOUS in CHAT and show it in HISTORY."
+  (let ((match
+         (with-current-buffer (+agent-gpu-chat-backend chat)
+           (+agent-render-flush)
+           (save-excursion
+             (let ((end (+agent-gpu-chat--transcript-end)))
+               (goto-char (if previous (max (point-min) (min end previous)) end))
+               (if (< direction 0)
+                   (search-backward query nil t)
+                 (when (< (point) end) (forward-char))
+                 (when (search-forward query end t)
+                   (match-beginning 0))))))))
+    (unless match (user-error "No more matches for %s" query))
+    (+agent-gpu-chat--history-page chat history (cons 'match match) query)))
 
 (defun +agent-gpu-chat--load-recent (chat)
   "Rebuild the initial page after CHAT's backend has replayed its history."
@@ -438,6 +462,19 @@
           (etaf-text-input-begin runtime target)
         (etaf-focus-within runtime target)))))
 
+(defun +agent-gpu-chat-reading-toggle ()
+  "Switch between reading the transcript and editing the draft."
+  (with-current-buffer (window-buffer)
+    (if (etaf-value +agent-gpu-chat--history)
+        (+agent-gpu-chat-focus 'composer)
+      (+agent-gpu-chat-read-latest))))
+
+(defun +agent-gpu-chat-read-latest ()
+  "Show the latest history page in the selected conversation."
+  (with-current-buffer (window-buffer)
+    (let ((chat (buffer-local-value '+agent-gpu-chat--session +agent-view-session-buffer)))
+      (+agent-gpu-chat--history-page chat +agent-gpu-chat--history 'latest))))
+
 (defun +agent-gpu-chat--scroll (where)
   "Scroll the current transcript or history page toward WHERE."
   (let* ((runtime (etaf-runtime-for-buffer (current-buffer)))
@@ -447,17 +484,110 @@
         (etaf-scroll-by runtime target where)
       (etaf-scroll-to runtime target where))))
 
-(defun +agent-gpu-chat--quote (chat)
-  "Quote the selected conversation text into CHAT's draft."
-  (unless (use-region-p) (user-error "Select conversation text first"))
-  (let ((quote (mapconcat (lambda (line) (concat "> " line))
-                          (split-string (buffer-substring-no-properties (region-beginning) (region-end)) "\n")
-                          "\n")))
-    (+agent-gpu-chat--set-draft chat (concat (etaf-value (+agent-gpu-chat-draft chat)) "\n" quote "\n"))
-    (deactivate-mark)
-    (+agent-gpu-chat-focus 'composer)))
+(defun +agent-gpu-chat--quote (chat &optional last-reply)
+  "Quote the selected text or the LAST-REPLY in CHAT's draft."
+  (when-let* ((text (if last-reply (+agent-last-reply (+agent-gpu-chat-backend chat))
+                     (and (use-region-p)
+                          (buffer-substring-no-properties (region-beginning) (region-end)))))
+              ((not (string-blank-p text))))
+    (let ((draft (etaf-value (+agent-gpu-chat-draft chat)))
+          (quote (mapconcat (lambda (line) (concat "> " line)) (split-string text "\n") "\n")))
+      (+agent-gpu-chat--set-draft chat (concat draft (unless (string-empty-p draft) "\n") quote "\n"))
+      (deactivate-mark)))
+  (+agent-gpu-chat-focus 'composer))
 
-(defun +agent-gpu-chat--view-keys (chat &optional editing)
+(defun +agent-gpu-chat--move-item (chat direction)
+  "Move by DIRECTION through the transcript's messages and controls."
+  (if-let* ((page (and +agent-gpu-chat--history (etaf-value +agent-gpu-chat--history)))
+            (query (plist-get page :query)))
+      (+agent-gpu-chat--find-match chat +agent-gpu-chat--history query direction (plist-get page :match))
+    (let* ((runtime (etaf-runtime-for-buffer (window-buffer)))
+           (scope (if (etaf-runtime-host-node runtime 'transcript) 'transcript 'history-scroll))
+           (focused (etaf-focused-host-ref runtime))
+           (items (seq-keep
+                   (lambda (host)
+                     (pcase-let ((`(,ref . ,props) host))
+                       (when (and (not (plist-get props :disabled))
+                                  (or (eq (plist-get props :tab-index) -1)
+                                      (memq (plist-get props :role) '(link button)))
+                                  (memq scope (etaf-runtime-host-ancestor-refs runtime ref)))
+                         ref)))
+                   (etaf-runtime-host-props-entries runtime)))
+           (index (seq-position items focused))
+           (next (if index (+ index direction) (if (> direction 0) 0 (1- (length items))))))
+      (when (<= 0 next (1- (length items)))
+        (etaf-focus runtime (nth next items))))))
+
+(defun +agent-gpu-chat--prompts (chat)
+  "Return CHAT's nonempty input history, newest first."
+  (with-current-buffer (+agent-gpu-chat-backend chat)
+    (when (ring-p comint-input-ring)
+      (seq-remove #'string-empty-p (ring-elements comint-input-ring)))))
+
+(defun +agent-gpu-chat--reset-prompt-history (chat)
+  "Discard any stale recall cursor in CHAT's presentation windows."
+  (dolist (view (+agent-gpu-chat-views chat))
+    (with-current-buffer view (setq +agent-gpu-chat--prompt-history nil))))
+
+(defun +agent-gpu-chat--prompt-history (chat direction)
+  "Recall a prompt in DIRECTION, returning to CHAT's draft after the newest."
+  (with-current-buffer (window-buffer)
+    (let* ((state +agent-gpu-chat--prompt-history)
+           (prompts (or (plist-get state :prompts) (+agent-gpu-chat--prompts chat)))
+           (index (+ (or (plist-get state :index) -1) direction))
+           (draft (or (plist-get state :draft) (etaf-value (+agent-gpu-chat-draft chat)))))
+      (when (and prompts (or state (> direction 0)))
+        (setq index (max -1 (min index (1- (length prompts)))))
+        (setq +agent-gpu-chat--prompt-history
+              (and (>= index 0) (list :index index :prompts prompts :draft draft)))
+        (+agent-gpu-chat--set-draft chat (if (< index 0) draft (nth index prompts)))
+        (etaf-runtime-flush (etaf-runtime-for-buffer (current-buffer)))))))
+
+(defun +agent-gpu-chat--pick-prompt (chat)
+  "Replace CHAT's draft with a prompt selected from its history."
+  (let ((prompts (delete-dups (+agent-gpu-chat--prompts chat))))
+    (unless prompts (user-error "The conversation has no prompt history"))
+    (+agent-gpu-chat--set-draft chat (completing-read "Prompt history: " prompts nil t))
+    (with-current-buffer (window-buffer)
+      (setq +agent-gpu-chat--prompt-history nil)
+      (etaf-runtime-flush (etaf-runtime-for-buffer (current-buffer))))))
+
+(defun +agent-gpu-chat--edit-draft (chat text)
+  "Record TEXT as an edit of CHAT's current composer."
+  (+agent-gpu-chat--reset-prompt-history chat)
+  (+agent-gpu-chat--set-draft chat text))
+
+(defun +agent-gpu-chat--page-direction (chat history direction)
+  "Open CHAT's adjacent page in DIRECTION when HISTORY has one."
+  (when (plist-get (etaf-value history) (if (eq direction 'earlier) :earlier :later))
+    (+agent-gpu-chat--history-page chat history direction)))
+
+(defun +agent-gpu-chat--quick-reply (chat reply)
+  "Send REPLY through CHAT's ordinary prompt submission."
+  (when (+agent-acp-busy-p (+agent-gpu-chat-backend chat))
+    (user-error "Busy, please wait"))
+  (let ((draft (etaf-value (+agent-gpu-chat-draft chat))))
+    (+agent-gpu-chat-focus 'composer)
+    (etaf-text-input-end 'blur)
+    (+agent-gpu-chat--send chat (concat draft (unless (string-blank-p draft) "\n") reply))))
+
+(defun +agent-gpu-chat--history-keys (chat history)
+  "Keys available on CHAT's read-only HISTORY page."
+  (append
+   (list (list "b" (lambda () (+agent-gpu-chat--page-direction chat history 'earlier)))
+         (list "f" (lambda () (+agent-gpu-chat--page-direction chat history 'later)))
+         (list "o" (lambda () (+agent-gpu-chat-focus 'composer)))
+         (list "q" (lambda () (+agent-acp-hide (+agent-gpu-chat-backend chat))))
+         (list "v" (lambda () (+agent-gpu-chat--backend-command chat #'agent-shell-set-session-model)))
+         (list "s" (lambda () (+agent-gpu-chat--backend-command chat #'agent-shell-set-session-mode)))
+         (list "t" (lambda () (+agent-gpu-chat--backend-command chat #'agent-shell-set-session-thought-level))))
+   (mapcar (lambda (binding)
+             (list (car binding) (lambda () (+agent-gpu-chat--quick-reply chat (cdr binding)))))
+           '(("y" . "yes") ("m" . "more") ("a" . "again") ("c" . "continue")
+             ("1" . "1") ("2" . "2") ("3" . "3") ("4" . "4") ("5" . "5")
+             ("6" . "6") ("7" . "7") ("8" . "8") ("9" . "9")))))
+
+(defun +agent-gpu-chat--view-keys (chat &optional editing reading)
   "Reuse CHAT's shared session controller and native model commands."
   (append
    (list (list "C-c C-e"
@@ -471,12 +601,14 @@
            (list "k" (lambda () (+agent-gpu-chat--scroll -1)))
            (list "g g" (lambda () (+agent-gpu-chat--scroll 'start)))
            (list "G" (lambda () (+agent-gpu-chat--scroll 'end)))
-           (list "n" #'etaf-focus-next)
-           (list "p" #'etaf-focus-previous)
+           (list "n" (lambda () (+agent-gpu-chat--move-item chat 1)))
+           (list "p" (lambda () (+agent-gpu-chat--move-item chat -1)))
            (list "/" (lambda () (+agent-gpu-chat--search chat +agent-gpu-chat--history)))
            (list "i" (lambda () (+agent-gpu-chat-focus 'composer)))
-           (list "a" (lambda () (+agent-gpu-chat-focus 'composer)))
-           (list "r" (lambda () (+agent-gpu-chat--quote chat)))))
+           (list "r" (lambda () (+agent-gpu-chat--quote chat)))
+           (list "R" (lambda () (+agent-gpu-chat--quote chat t)))))
+   (unless (or editing reading)
+     (list (list "a" (lambda () (+agent-gpu-chat-focus 'composer)))))
    (mapcar (lambda (binding)
              (list (car binding)
                    (lambda () (+agent-gpu-chat--backend-command chat (cdr binding)))))
@@ -498,6 +630,9 @@
            (list "S-<return>" #'agent-shell-list-edit-newline)
            (list "C-v" #'+agent-gpu-chat--paste)
            (list "C-y" #'+agent-gpu-chat--yank)
+           (list "M-p" (lambda () (+agent-gpu-chat--prompt-history chat 1)))
+           (list "M-n" (lambda () (+agent-gpu-chat--prompt-history chat -1)))
+           (list "M-r" (lambda () (+agent-gpu-chat--pick-prompt chat)))
            (list "M-RET" send) (list "M-<return>" send)
            (list "M-S-RET" queue) (list "M-S-<return>" queue))
      (+agent-gpu-chat--view-keys chat t))))
@@ -521,10 +656,24 @@
               ((buffer-live-p buffer))
               (chat (buffer-local-value '+agent-gpu-chat--session buffer)))
     (with-current-buffer buffer
+      (+agent-gpu-chat--reset-prompt-history chat)
       (etaf-set-value (+agent-gpu-chat-draft chat) (+agent-gpu-chat--native-input))))
   result)
 
-(advice-add 'agent-shell-insert :filter-return #'+agent-gpu-chat--sync-native-draft)
+(advice-add 'agent-shell--insert-to-shell-buffer :filter-return #'+agent-gpu-chat--sync-native-draft)
+
+(defun +agent-gpu-chat--submit-native-a (original &rest arguments)
+  "Submit through ORIGINAL when called directly from an ETAF conversation."
+  (if-let* ((backend +agent-view-session-buffer))
+      (progn
+        (etaf-text-input-end 'blur)
+        (with-current-buffer backend
+          (goto-char (point-max))
+          (unwind-protect (apply original arguments)
+            (+agent-gpu-chat--sync-native-draft (list (cons :buffer backend))))))
+    (apply original arguments)))
+
+(advice-add 'agent-shell-submit :around #'+agent-gpu-chat--submit-native-a '((depth . -90)))
 
 (defun +agent-gpu-chat--open-link (chat url)
   "Open URL with Agent Shell's file and line navigation in CHAT's workspace."
@@ -610,7 +759,8 @@
          (stream (+agent-gpu-chat-entry-stream entry))
          (markdown (and (consp body) (plist-get body :children))))
     (etaf-view
-     (column :width 'stretch :item-gap '(lh 0.3) :padding '((lh 0) (ch 1))
+     (column :ref (+agent-gpu-chat-entry-id entry) :tab-index -1
+             :width 'stretch :item-gap '(lh 0.3) :padding '((lh 0) (ch 1))
        (etaf-label :if (+agent-gpu-chat-entry-title entry) :text (+agent-gpu-chat-entry-title entry)
                    :variant 'strong
                    :color (aaron-ui-color
@@ -734,7 +884,8 @@
      (etaf-panel :title "Permission"
        (column :item-gap '(lh 1) :keys keys
          (etaf-label :text (or (map-elt tool :title) "Tool request"))
-         (text :if preview :wrap-mode 'word (expr preview))
+         (box :if preview :width 'stretch :wrap-mode 'word
+           (text (expr preview)))
          (text :if plan (expr (agent-shell--format-plan plan)))
          (+agent-gpu-chat-diffs :if (map-elt tool :diffs) :diffs (map-elt tool :diffs))
          (column :item-gap '(lh 0.2)
@@ -807,7 +958,9 @@
          (wide (>= (or (car viewport) 0) (* 70 char-width))))
     (etaf-view
      (flex :flex-direction 'column :width '(vw 100) :height '(vh 100)
-           :align-items 'center :overflow 'hidden :keys (+agent-gpu-chat--view-keys chat)
+           :align-items 'center :overflow 'hidden
+           :keys (append (when page (+agent-gpu-chat--history-keys chat history))
+                         (+agent-gpu-chat--view-keys chat nil page))
        (row :width 'stretch :padding '((lh 0.25) (ch 2)) :item-gap '(ch 2)
             :bgcolor (aaron-ui-color 'bg-panel) :flex-shrink 0
          (etaf-button :label (or (plist-get chrome :agent) "Agent") :variant 'ghost
@@ -858,7 +1011,7 @@
          (etaf-text-input :ref 'composer :value draft :rows 2 :width 'stretch
                           :hide-label t :placeholder "Message or /command"
                           :on-focus #'+agent-gpu-chat--composer-focus
-                          :on-change (lambda (text) (+agent-gpu-chat--set-draft chat text))
+                          :on-change (lambda (text) (+agent-gpu-chat--edit-draft chat text))
                           :keys (+agent-gpu-chat--composer-keys chat)
                           :completion-functions (+agent-gpu-chat--completion-functions chat)
                           :on-submit (lambda (text) (+agent-gpu-chat--send chat text)))
@@ -956,6 +1109,9 @@
                                 default-directory (buffer-local-value 'default-directory backend)
                                 emulation-mode-map-alists
                                 (cons '+agent-gpu-chat--menu-keys emulation-mode-map-alists))
+                    (agent-shell--enable-dnd)
+                    (+agent-gpu-chat-mode 1)
+                    (yank-media-handler "image/.*" #'agent-shell--yank-media-image)
                     (add-hook 'kill-buffer-hook
                               (lambda () (+agent-gpu-chat--release-view chat view)) nil t)
                     (add-hook 'window-buffer-change-functions

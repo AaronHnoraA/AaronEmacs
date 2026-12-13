@@ -426,9 +426,8 @@ is active, `Cmd+,` (`M-,`) opens the full Skill manager with the same project
 context. In an agent input, selecting a result drafts its reference for review
 instead. The old `noema-skill-manager` name redirects to this search prompt;
 `M-x noema-mcp-manager` opens its MCP-filtered full view.
-In an `agent-shell` buffer — the platform session or a popup vterm one — the
-full management commands are a read-only lookup instead, because the manager's
-scoped writes reach Noema Runs, not a running external client. `M-x
+In an ETAF Agent Shell composer or a Portal terminal, the full management
+commands open read-only lookups for the underlying session. `M-x
 noema-capability-lookup` is the explicit name. The lookup resolves the same
 host capability model (the opening buffer's project, otherwise global), offers
 the filtered candidates with kind, state, scope and description, and drafts one

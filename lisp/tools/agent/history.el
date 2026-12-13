@@ -34,7 +34,6 @@
 (declare-function +agent-context--deliver "tools/agent/context" (buffer blocks &optional instructions no-focus))
 (defvar +programmatic-file-visit)
 (declare-function vertico-exit "vertico" (&optional arg))
-(declare-function markdown-view-mode "markdown-mode" ())
 (declare-function consult--read "consult" (table &rest options))
 (declare-function aaron-ui-float-show "aaron-ui-float" (buffer &rest options))
 (declare-function aaron-ui-float-close "aaron-ui-float" (&optional panel no-kill))
@@ -696,92 +695,32 @@ FROM steps WHERE step_type IN (14,15)%s ORDER BY idx DESC LIMIT %d"
 PAGES is (MESSAGES . NEXT) as `+agent-history--page' returns, accumulated; it is
 the same object the picker caches, so a revisit keeps what was loaded.")
 
-(defun +agent-history--preview-insert-messages (messages)
-  "Insert MESSAGES, newest first, at point."
-  (dolist (message messages)
-    (let ((user (equal (car message) "user")))
-      (insert (propertize (if user "You" "Agent")
-                          'face (if user 'font-lock-keyword-face 'success))
-              "\n" (cdr message) "\n\n"))))
-
-(defun +agent-history--preview-footer (pages)
-  "Insert the line that ends the preview of PAGES."
-  (insert (propertize (cond ((null (cdr pages)) "— start of conversation —")
-                            ((>= (length (car pages)) +agent-history--preview-max-messages)
-                             "— earlier messages: open the conversation —")
-                            (t "↓ earlier messages load as you scroll"))
-                      'face 'font-lock-comment-face
-                      '+agent-history-footer t)))
+(autoload '+agent-history--publish-preview "tools/agent/history-ui")
+(autoload '+agent-history--scroll-preview "tools/agent/history-ui")
+(autoload '+agent-history--unmount-preview "tools/agent/history-ui")
 
 (defun +agent-history--preview-render (row pages)
-  "Fill the preview buffer with ROW's header and PAGES; return the buffer.
-PAGES is (MESSAGES . NEXT), newest first."
-  (let ((width (- +agent-history--preview-width 2)))
-    (with-current-buffer (get-buffer-create +agent-history-preview-buffer)
-      (unless (eq major-mode 'special-mode)
-        (special-mode)
-        (setq-local truncate-lines nil word-wrap t mode-line-format nil
-                    cursor-type nil
-                    fringe-indicator-alist '((continuation nil nil)))
-        (use-local-map (make-composed-keymap +agent-history--preview-mouse-map
-                                             special-mode-map)))
-      (let ((inhibit-read-only t))
-        (erase-buffer)
-        (insert (propertize (truncate-string-to-width
-                             (replace-regexp-in-string
-                              "[\n\t ]+" " " (or (plist-get row :title) "(untitled)"))
-                             width nil nil "…")
-                            'face 'bold)
-                "\n"
-                (propertize (format "%s · %s · %s · newest first\n%s\n\n"
-                                    (plist-get row :agent) (plist-get row :id)
-                                    (+agent-history--when (plist-get row :updated))
-                                    (truncate-string-to-width
-                                     (or (plist-get row :cwd) "") width nil nil "…"))
-                            'face 'font-lock-comment-face))
-        (+agent-history--preview-insert-messages
-         (or (car pages)
-             (and (plist-get row :prompt)
-                  (list (cons "user" (truncate-string-to-width
-                                      (plist-get row :prompt)
-                                      +agent-history--message-chars nil nil "…"))))))
-        (+agent-history--preview-footer pages)
-        (goto-char (point-min)))
-      (setq +agent-history--preview-entry (cons row pages))
-      (dolist (window (get-buffer-window-list (current-buffer) nil t))
-        (set-window-start window (point-min))
-        (set-window-point window (point-min)))
-      (current-buffer))))
+  "Publish ROW's preview in the reusable ETAF buffer."
+  (when (> (length (car pages)) +agent-history--preview-max-messages)
+    (setcar pages (seq-take (car pages) +agent-history--preview-max-messages))
+    (unless (cdr pages) (setcdr pages t)))
+  (let ((buffer (get-buffer-create +agent-history-preview-buffer)))
+    (with-current-buffer buffer
+      (setq-local +agent-history--preview-entry (cons row pages))
+      (+agent-history--publish-preview t))
+    buffer))
 
 (defun +agent-history--preview-more ()
-  "Append the next older page to the preview; return non-nil when it did.
-The page is added to the cached entry, so the picker keeps it."
+  "Fetch one earlier page while there is space in the picker preview."
   (with-current-buffer +agent-history-preview-buffer
-    (pcase-let* ((`(,row . ,pages) +agent-history--preview-entry))
-      (when (and pages (cdr pages)
-                 (< (length (car pages)) +agent-history--preview-max-messages))
+    (pcase-let* ((`(,row . ,pages) +agent-history--preview-entry)
+                 (room (- +agent-history--preview-max-messages (length (car pages)))))
+      (when (and (cdr pages) (> room 0))
         (pcase-let ((`(,messages . ,next) (+agent-history--page row (cdr pages))))
-          (setcar pages (append (car pages) messages))
-          (setcdr pages next)
-          (let ((inhibit-read-only t))
-            (save-excursion
-              (goto-char (or (text-property-any (point-min) (point-max)
-                                                '+agent-history-footer t)
-                             (point-max)))
-              (delete-region (point) (point-max))
-              (+agent-history--preview-insert-messages messages)
-              (+agent-history--preview-footer pages)))
+          (setcar pages (append (car pages) (seq-take messages room)))
+          (setcdr pages (or next (> (length messages) room)))
+          (+agent-history--publish-preview)
           t)))))
-
-(defun +agent-history--preview-maybe-more (window)
-  "Load an older page when WINDOW shows the end of the preview."
-  (when (and (window-live-p window)
-             (>= (window-end window t)
-                 (with-current-buffer (window-buffer window)
-                   (or (text-property-any (point-min) (point-max)
-                                          '+agent-history-footer t)
-                       (point-max)))))
-    (+agent-history--preview-more)))
 
 (defun +agent-history--preview-window ()
   "Return the window of the preview box while it is shown."
@@ -790,20 +729,10 @@ The page is added to the cached entry, so the picker keeps it."
     (and (frame-visible-p (window-frame window)) window)))
 
 (defun +agent-history--preview-scroll-window (window lines)
-  "Scroll WINDOW by LINES without selecting it, so the picker keeps the keyboard."
+  "Scroll WINDOW by LINES without taking keyboard focus from the picker."
   (when (window-live-p window)
     (with-current-buffer (window-buffer window)
-      (let ((start (save-excursion
-                     (goto-char (window-start window))
-                     (vertical-motion lines window)
-                     (point))))
-        ;; Point goes with the start: redisplay would otherwise scroll back to
-        ;; the box's point at the top.
-        (setq start (min start (max (point-min) (1- (point-max)))))
-        (set-window-point window start)
-        (set-window-start window start))
-      (when (> lines 0)
-        (+agent-history--preview-maybe-more window)))))
+      (+agent-history--scroll-preview lines))))
 
 (defun +agent-history/preview-scroll-up (&optional lines)
   "Scroll the preview box forward by LINES, or most of its height."
@@ -910,7 +839,7 @@ Return non-nil when it is the box, which leaves the window layout alone."
         (aaron-ui-float-show buffer :key 'agent-history-preview
                              :position (cons (nth 0 geometry) (nth 1 geometry))
                              :width (nth 2 geometry) :height (nth 3 geometry)
-                             :fringe-width 8 :focusable nil :chrome nil)
+                             :fringe-width 0 :focusable nil :chrome nil :owned t)
         t)
     (display-buffer buffer '((display-buffer-reuse-window display-buffer-use-some-window
                                                           display-buffer-pop-up-window)
@@ -926,8 +855,8 @@ Return non-nil when it is the box, which leaves the window layout alone."
     (dolist (window (get-buffer-window-list buffer nil t))
       (ignore-errors (quit-restore-window window 'bury)))
     (with-current-buffer buffer
-      (setq +agent-history--preview-entry nil)
-      (let ((inhibit-read-only t)) (erase-buffer)))))
+      (+agent-history--unmount-preview)
+      (setq +agent-history--preview-entry nil))))
 
 (defconst +agent-history--preview-cache-size 24
   "Conversations whose loaded pages one picker keeps.")
@@ -1135,147 +1064,7 @@ agent, or else in a new one.  Another agent continues it from its transcript."
 
 (add-hook '+agent-acp-restore-failed-functions #'+agent-history-restore-failed-h)
 
-;;;###autoload
-;;;; ── Viewing a conversation ───────────────────────────────────────────────
-
-;; A conversation read as a document, oldest at the top: it holds the newest
-;; pages first and earlier ones only when asked, so a long session is never
-;; read whole.  The buffer is an ordinary one; killing it frees everything.
-
-(defconst +agent-history--view-chars 20000
-  "Characters of one message the view keeps.")
-
-(defconst +agent-history--view-initial 20
-  "Messages the view loads when it opens.")
-
-(defconst +agent-history--view-pages 24
-  "Most pages one load of the view reads.")
-
-(defvar-local +agent-history--view-row nil
-  "The conversation this view shows.")
-
-(defvar-local +agent-history--view-next nil
-  "Where the view's earlier messages start, for `+agent-history--page'; nil at the start.")
-
-(defvar-local +agent-history--view-top nil
-  "Marker after the view's header, where earlier messages are inserted.")
-
-(defvar +agent-history-view-mode-map
-  (let ((map (make-sparse-keymap)))
-    (define-key map (kbd "<") #'+agent-history/view-earlier)
-    (define-key map (kbd "r") #'+agent-history/view-resume)
-    (define-key map (kbd "o") #'+agent-history/view-transcript)
-    (define-key map (kbd "q") #'quit-window)
-    map)
-  "Keys of a conversation view.")
-
-(define-minor-mode +agent-history-view-mode
-  "A saved agent conversation, read only: `<' earlier, `r' resume, `o' raw transcript."
-  :lighter " History" :keymap +agent-history-view-mode-map)
-
-(defun +agent-history--view-insert (messages)
-  "Insert MESSAGES, given newest first, oldest at point first."
-  (dolist (message (reverse messages))
-    (insert (if (equal (car message) "user") "## You\n\n" "## Agent\n\n")
-            (cdr message) "\n\n")))
-
-(defun +agent-history--view-banner ()
-  "Insert the line saying whether earlier messages remain."
-  (insert (propertize (if +agent-history--view-next
-                          "<!-- earlier messages: press < -->\n\n"
-                        "<!-- start of conversation -->\n\n")
-                      'face 'font-lock-comment-face
-                      '+agent-history-banner t)))
-
-(defun +agent-history--view-load (count)
-  "Insert about COUNT earlier messages at the top; return how many came."
-  (let ((+agent-history--message-chars +agent-history--view-chars)
-        (inhibit-read-only t)
-        messages)
-    ;; A stretch of tool output yields empty pages; a bounded number of pages
-    ;; per load keeps one keypress from walking a huge file.
-    (let ((pages 0))
-      (while (and +agent-history--view-next (< (length messages) count)
-                  (< pages +agent-history--view-pages))
-        (cl-incf pages)
-        (pcase-let ((`(,page . ,next)
-                     (+agent-history--page +agent-history--view-row
-                                           (and (not (eq +agent-history--view-next t))
-                                                +agent-history--view-next))))
-          (setq messages (append messages page)
-                +agent-history--view-next next))))
-    (save-excursion
-      (goto-char +agent-history--view-top)
-      (let ((end (text-property-any (point) (point-max) '+agent-history-banner t)))
-        (when end
-          (delete-region end (or (next-single-property-change end '+agent-history-banner)
-                                 (point-max)))))
-      (+agent-history--view-banner)
-      (+agent-history--view-insert messages))
-    (length messages)))
-
-(defun +agent-history-view (row)
-  "Show ROW as a read-only Markdown buffer, its newest messages loaded."
-  (let* ((name (format "*History: %s*"
-                       (truncate-string-to-width
-                        (replace-regexp-in-string
-                         "[\n\t ]+" " " (or (plist-get row :title) (plist-get row :id)))
-                        48 nil nil "…")))
-         (buffer (get-buffer-create name)))
-    (with-current-buffer buffer
-      (unless (equal (plist-get +agent-history--view-row :id) (plist-get row :id))
-        (let ((inhibit-read-only t))
-          (erase-buffer)
-          (if (fboundp 'markdown-view-mode) (markdown-view-mode) (special-mode))
-          (+agent-history-view-mode 1)
-          (setq-local +agent-history--view-row row
-                      +agent-history--view-next t
-                      default-directory (or (and (plist-get row :cwd)
-                                                 (file-directory-p (plist-get row :cwd))
-                                                 (file-name-as-directory (plist-get row :cwd)))
-                                            default-directory))
-          (insert "# " (replace-regexp-in-string
-                        "[\n\t ]+" " " (or (plist-get row :title) "(untitled)"))
-                  "\n\n"
-                  (format "%s · `%s` · %s · %s\n\n"
-                          (plist-get row :agent) (plist-get row :id)
-                          (+agent-history--when (plist-get row :updated))
-                          (or (plist-get row :cwd) ""))
-                  (if (plist-get row :file)
-                      (format "Transcript: %s\n\n" (+agent-history--native (plist-get row :file)))
-                    "")
-                  "`<` earlier · `r` resume · `o` raw transcript · `q` close\n\n")
-          (setq-local +agent-history--view-top (point-marker))
-          (+agent-history--view-load +agent-history--view-initial)
-          (set-buffer-modified-p nil)
-          (goto-char (point-max)))))
-    (pop-to-buffer buffer)
-    buffer))
-
-(defun +agent-history/view-earlier (&optional count)
-  "Load COUNT (default 20) earlier messages above the ones shown."
-  (interactive "P")
-  (if (not +agent-history--view-next)
-      (message "This is the start of the conversation")
-    (let ((from-end (- (point-max) (point))))
-      (message "Loaded %d earlier messages"
-               (+agent-history--view-load (if count (prefix-numeric-value count)
-                                            +agent-history--view-initial)))
-      (goto-char (- (point-max) from-end)))))
-
-(defun +agent-history/view-resume ()
-  "Open the viewed conversation as `+agent/history' would."
-  (interactive)
-  (+agent-history-open +agent-history--view-row))
-
-(defun +agent-history/view-transcript ()
-  "Visit the viewed conversation's raw transcript, read only."
-  (interactive)
-  (if-let* ((file (plist-get +agent-history--view-row :file)))
-      (let ((+programmatic-file-visit t))
-        (view-file file))
-    (user-error "This conversation is in a database: %s"
-                (+agent-history--transcript-reference +agent-history--view-row))))
+(autoload '+agent-history-view "tools/agent/history-ui")
 
 (defun +agent/history (&optional all)
   "Choose a saved conversation of Claude, Codex, OpenCode or Antigravity.

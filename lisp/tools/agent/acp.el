@@ -2869,8 +2869,9 @@ machine nor a routed host can run the agent there."
       (user-error "Agent directory does not exist: %s" process))
     (file-name-as-directory process)))
 
-(defun +agent-acp-restart-native (buffer &optional requested-session-id)
-  "Restart BUFFER's client while retaining conversation and unsent intent.
+(defun +agent-acp-restart-native (buffer &optional requested-session-id fresh)
+  "Restart BUFFER's client while retaining unsent intent.
+Resume REQUESTED-SESSION-ID or the current session unless FRESH is non-nil.
 Use upstream restart and its native kill queries.  Active requests are never
 replayed.  A failed start retains unsent text in an explicit recovery buffer."
   (+agent-view-exit-preview)
@@ -2888,7 +2889,8 @@ replayed.  A failed start retains unsent text in an explicit recovery buffer."
                           (with-selected-window window (+agent-view-capture buffer)))
                         +agent-view-replacement-windows))
          (name (buffer-name buffer))
-         (session-id (or requested-session-id (+agent-acp-state-value buffer '(:session :id))))
+         (session-id (unless fresh
+                       (or requested-session-id (+agent-acp-state-value buffer '(:session :id)))))
          (origin (buffer-local-value '+agent-acp-session-origin buffer))
          (background (buffer-local-value '+agent-acp-background buffer))
          (parent (buffer-local-value '+agent-acp-parent-session buffer))
@@ -3162,6 +3164,7 @@ acp.el starts it at the first request, so every session event checks."
     (with-current-buffer buffer (+agent-acp--watch-lifecycle-h))))
 
 (autoload '+agent-gpu-chat-focus "tools/agent/gpu-chat")
+(autoload '+agent-gpu-chat-reading-toggle "tools/agent/gpu-chat")
 
 (defun +agent-acp-show-buffer (buffer)
   "Show agent BUFFER in its project Agent window and hydrate deferred output."
@@ -3218,6 +3221,122 @@ workspace is meant to replace."
                          'agent-shell--display-buffer)
   (advice-add 'agent-shell--display-buffer :around
               #'+agent-acp--display-buffer-a))
+
+(defun +agent-acp--presentation-shell-a (original &optional view)
+  "Resolve the execution buffer represented by VIEW or the current buffer."
+  (let* ((view (or view (current-buffer)))
+         (shell (+agent-view-session view)))
+    (if (eq shell view) (funcall original view) shell)))
+
+(defun +agent-acp--current-shell-a (original)
+  "Resolve the current presentation before asking ORIGINAL for a shell."
+  (or (buffer-local-value '+agent-view-session-buffer (current-buffer))
+      (funcall original)))
+
+(defun +agent-acp--command-from-presentation-a (original &rest arguments)
+  "Run the session command ORIGINAL from the execution buffer, if projected."
+  (if +agent-view-session-buffer
+      (with-current-buffer +agent-view-session-buffer (apply original arguments))
+    (apply original arguments)))
+
+(defun +agent-acp--restart-from-presentation-a (original &rest arguments)
+  "Preserve the current ETAF windows while restarting their client."
+  (if +agent-view-session-buffer
+      (let ((session-id (plist-get arguments :session-id)))
+        (+agent-acp-restart-native +agent-view-session-buffer session-id (not session-id)))
+    (apply original arguments)))
+
+(defun +agent-acp--viewport-show (&rest arguments)
+  "Present the upstream viewport request ARGUMENTS in the ETAF chat."
+  (let* ((buffer (or (plist-get arguments :shell-buffer) (agent-shell--shell-buffer)))
+         (override (plist-get arguments :override))
+         (append (or (plist-get arguments :append)
+                     (unless override (agent-shell--context :shell-buffer buffer))))
+         (submit (plist-get arguments :submit))
+         (no-focus (plist-get arguments :no-focus))
+         result)
+    (when (and override (plist-get arguments :append))
+      (user-error "Use either :append or :override"))
+    (when override
+      (with-current-buffer buffer
+        (if-let* ((start (agent-shell--prompt-input-start))
+                  ((or (= start (point-max)) (y-or-n-p "Replace the current draft?"))))
+            (progn
+              (save-excursion
+                (replace-region-contents start (point-max) (lambda () override)))
+              (setq result (list (cons :buffer buffer) (cons :start start) (cons :end (point-max))))
+              (when (and submit (not (string-blank-p override)))
+                (goto-char (point-max))
+                (agent-shell-submit))
+              (when (fboundp '+agent-gpu-chat--sync-native-draft)
+                (+agent-gpu-chat--sync-native-draft result)))
+          (setq append override))))
+    (when (and append (not (string-blank-p append)))
+      (setq result (agent-shell--insert-to-shell-buffer :text append :shell-buffer buffer
+                                                       :submit submit :no-focus t)))
+    (unless no-focus
+      (+agent-acp-focus-input buffer))
+    (or result (list (cons :buffer buffer)))))
+
+(defun +agent-acp--viewport-compose ()
+  "Open the Agent Shell input in its ETAF view."
+  (agent-shell--display-viewport-when-ready :shell-buffer (agent-shell--shell-buffer) :edit t))
+
+(defun +agent-acp--viewport-read-latest ()
+  "Show the existing conversation's latest history page in ETAF."
+  (+agent-acp-show-buffer (agent-shell--shell-buffer))
+  (+agent-gpu-chat-read-latest))
+
+(defun +agent-acp--shell-toggle ()
+  "Toggle the existing Agent Shell conversation in the current frame."
+  (let* ((selected (+agent-view-session (window-buffer)))
+         (buffer (or (and (+agent-acp-agent-buffer-p selected) selected)
+                     (agent-shell--current-shell)
+                     (car (agent-shell-project-buffers))
+                     (car (agent-shell-buffers)))))
+    (unless buffer (user-error "No agent shell buffers available for current project"))
+    (if (+agent-view--window-for-session buffer (selected-frame))
+        (+agent-acp-hide buffer)
+      (+agent-acp-show-buffer buffer))))
+
+(defun +agent-acp--shell-switch-a (original)
+  "Keep the upstream session selector and use the shared display controller."
+  (let ((agent-shell-prefer-viewport-interaction nil))
+    (funcall original)))
+
+(defun +agent-acp--shell-other ()
+  "Switch between the composer and conversation history in the ETAF view."
+  (let ((buffer (or (+agent-view--legacy-shell (current-buffer)) (+agent-acp-command-buffer))))
+    (+agent-acp-show-buffer buffer)
+    (+agent-gpu-chat-reading-toggle)))
+
+(advice-add 'agent-shell-viewport--shell-buffer :around #'+agent-acp--presentation-shell-a)
+(advice-add 'agent-shell--current-shell :around #'+agent-acp--current-shell-a)
+(advice-add 'agent-shell-restart :around #'+agent-acp--restart-from-presentation-a)
+(defconst +agent-acp--presentation-commands
+  '(agent-shell-copy-session-id agent-shell-copy-last-output
+    agent-shell-interrupt agent-shell-toggle-logging agent-shell-reset-logs
+    agent-shell-view-traffic agent-shell-save-traffic agent-shell-view-acp-logs
+    agent-shell-insert-shell-command-output agent-shell-open-transcript
+    agent-shell-cycle-session-mode agent-shell-set-session-mode agent-shell-set-session-model
+    agent-shell-set-session-thought-level agent-shell-set-session-config-option))
+(dolist (command +agent-acp--presentation-commands)
+  (advice-add command :around #'+agent-acp--command-from-presentation-a))
+(dolist (command (append +agent-acp--presentation-commands
+                         '(agent-shell-restart agent-shell-reload agent-shell-fork agent-shell-submit-override
+                           agent-shell-viewport-view-last agent-shell-viewport-compose-peek-last
+                           agent-shell-viewport-refresh agent-shell-prompt-compose agent-shell-other-buffer)))
+  (when-let* ((modes (get command 'command-modes)))
+    (put command 'command-modes (cl-adjoin '+agent-gpu-chat-mode modes))))
+(advice-add 'agent-shell-viewport--show-buffer :override #'+agent-acp--viewport-show)
+(advice-add 'agent-shell-prompt-compose :override #'+agent-acp--viewport-compose)
+(advice-add 'agent-shell-viewport-view-last :override #'+agent-acp--viewport-read-latest)
+(advice-add 'agent-shell-viewport-compose-peek-last :override #'+agent-acp--viewport-read-latest)
+(advice-add 'agent-shell-viewport-refresh :override #'+agent-acp--viewport-read-latest)
+(advice-add 'agent-shell-toggle :override #'+agent-acp--shell-toggle)
+(advice-add 'agent-shell-switch-buffer :around #'+agent-acp--shell-switch-a)
+(advice-add 'agent-shell-other-buffer :override #'+agent-acp--shell-other)
+(add-hook 'window-buffer-change-functions #'+agent-view--window-buffer-change)
 
 (defun +agent-acp--fence-permission-response (buffer state permission)
   "Limit PERMISSION's response to its still pending request in BUFFER.

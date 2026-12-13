@@ -7,12 +7,21 @@
 
 ;;; Code:
 (require 'cl-lib)
+(require 'map)
 (require 'seq)
+(require 'subr-x)
 (require 'window)
+(declare-function +agent-acp-agent-buffer-p "tools/agent/acp" (&optional buffer))
+(declare-function agent-shell--insert-to-shell-buffer "agent-shell" (&rest arguments))
+(declare-function agent-shell-viewport--shell-buffer "agent-shell-viewport" (&optional buffer))
+(defvar agent-shell-viewport--compose-snapshot)
 (defvar +window-buffer-replacement)
 (defvar +agent-view-replacement-windows nil)
+(defvar +agent-view--legacy-windows nil)
+(defvar +agent-view--legacy-timer nil)
 (defvar-local +agent-view-session-buffer nil
   "Execution buffer represented by this presentation buffer.")
+(defvar-local +agent-view--legacy-draft-transferred nil)
 
 (defun +agent-view-session (buffer)
   "Return the execution buffer represented by BUFFER."
@@ -45,8 +54,58 @@
 
 (defun +agent-view-present (buffer window)
   "Mount BUFFER's conversation in WINDOW and return that window."
-  (+agent-gpu-chat-open buffer window)
+  (let ((previous (window-buffer window)))
+    (+agent-gpu-chat-open buffer window)
+    (when (and (buffer-live-p previous)
+               (not (eq previous buffer))
+               (eq (+agent-view--legacy-shell previous) buffer))
+      (condition-case err
+          (+agent-view--transfer-legacy-draft previous buffer)
+        (error (display-warning 'agent-shell (error-message-string err))))))
   window)
+
+(defun +agent-view--legacy-shell (buffer)
+  "Find the backing session when BUFFER is a legacy shell or viewport."
+  (cond ((+agent-acp-agent-buffer-p buffer) buffer)
+        ((with-current-buffer buffer
+           (derived-mode-p 'agent-shell-viewport-edit-mode 'agent-shell-viewport-view-mode))
+         (agent-shell-viewport--shell-buffer buffer))))
+
+(defun +agent-view--transfer-legacy-draft (view backend)
+  "Move VIEW's pending compose input into BACKEND once."
+  (unless (eq view backend)
+    (with-current-buffer view
+      (unless +agent-view--legacy-draft-transferred
+        (let ((draft (if (derived-mode-p 'agent-shell-viewport-edit-mode)
+                         (buffer-substring-no-properties (point-min) (point-max))
+                       (map-elt agent-shell-viewport--compose-snapshot :content))))
+          (when (and draft (not (string-blank-p draft)))
+            (agent-shell--insert-to-shell-buffer :shell-buffer backend :text draft :no-focus t))
+          (setq +agent-view--legacy-draft-transferred t))))))
+
+(defun +agent-view--convert-legacy-windows ()
+  "Honor ordinary buffer switches by mounting the conversation in the same window."
+  (let ((pending +agent-view--legacy-windows))
+    (setq +agent-view--legacy-windows nil +agent-view--legacy-timer nil)
+    (dolist (entry pending)
+      (pcase-let ((`(,window . ,previous) entry))
+        (when (and (window-live-p window) (eq (window-buffer window) previous))
+          (when-let* ((backend (+agent-view--legacy-shell previous)))
+            (condition-case err
+                (with-selected-window window
+                  (+agent-view--record window previous (+agent-view-origin-window window))
+                  (+agent-view-present backend window))
+              (error (display-warning 'agent-shell (error-message-string err))))))))))
+
+(defun +agent-view--window-buffer-change (frame)
+  "Queue newly displayed native Agent Shell views in FRAME for conversion."
+  (dolist (window (window-list frame 'nomini))
+    (when (+agent-view--legacy-shell (window-buffer window))
+      (setf (alist-get window +agent-view--legacy-windows) (window-buffer window))))
+  (when (and +agent-view--legacy-windows (not (timerp +agent-view--legacy-timer)))
+    ;; ETAF may measure fonts by briefly swapping buffers.  Mount outside redisplay.
+    (setq +agent-view--legacy-timer
+          (run-at-time 0 nil #'+agent-view--convert-legacy-windows))))
 
 (defun +agent-view--replacement-deletable-p (window _frame)
   "Keep a synchronously replaced execution view through native buffer kill."
@@ -68,7 +127,8 @@
 
 (defun +agent-view--agent-window-p (window)
   (and (window-live-p window)
-       (+agent-acp-agent-buffer-p (+agent-view-session (window-buffer window)))
+       (or (+agent-acp-agent-buffer-p (+agent-view-session (window-buffer window)))
+           (+agent-view--legacy-shell (window-buffer window)))
        (not (window-parameter window 'aaron-ui-preview))))
 
 (defun +agent-view--editor-window-p (window frame)
@@ -249,11 +309,14 @@ User-created agent splits and windows in other frames are left alone."
   "Restore WINDOW's non-agent content without resurrecting another session."
   (let* ((previous (plist-get record :previous))
          (buffer (car previous)))
-    (unless (and (buffer-live-p buffer) (not (+agent-acp-agent-buffer-p (+agent-view-session buffer))))
+    (unless (and (buffer-live-p buffer)
+                 (not (+agent-acp-agent-buffer-p (+agent-view-session buffer)))
+                 (not (+agent-view--legacy-shell buffer)))
       (setq previous
             (seq-find (lambda (entry)
                         (and (buffer-live-p (car entry))
                              (not (+agent-acp-agent-buffer-p (+agent-view-session (car entry))))
+                             (not (+agent-view--legacy-shell (car entry)))
                              (not (string-prefix-p " " (buffer-name (car entry))))))
                       (window-prev-buffers window))
             buffer (car previous))

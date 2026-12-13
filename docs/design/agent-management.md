@@ -121,7 +121,7 @@ popup / dock / embedded 类型返回，Portal 保留用户调整后的高度。
 多窗口展示只引用这些会话，不合并对话，也不为显示另起执行。终端的原生视图保持
 单实例；Agent 的普通 Emacs buffer 可由用户在多个窗口展示，各窗口独立返回。
 
-聊天沿用原生 Markdown 和活动分组折叠。借鉴
+聊天使用 ETAF Doc 显示 Markdown，并保留活动分组折叠。借鉴
 [dsh-emacs 的视觉层次与输入反馈](https://github.com/vritser/dsh-emacs/blob/main/docs/ui-styling.md)，
 用户标签和原生提示符使用 Aaron 的青色强调，角色标签没有背景徽章，用户正文
 保持正文字体，思考和摘要降低对比度；
@@ -509,8 +509,8 @@ shell-maker 的目标名，不更换 buffer、进程或原生 session ID。
   同一次选择内切换候选仍复用预览。预览与查看都从 transcript 末尾按固定大小的字节窗
   往前分页读取（只解码像消息的行，单条消息有字数上限），从不读整个文件：悬浮框最新的在上，
   滚到底再加载更早的一页，一个对话最多保留 60 条，一次选择最多缓存 24 个对话。`Cmd-RET`
-  在只读 Markdown buffer 中查看该对话（按时间顺序，先载入最近 20 条，`<` 加载更早，`r`
-  恢复，`o` 打开原始 transcript）。打开规则：在会话里用该会话的
+  打开 ETAF 阅读页，按时间顺序显示当前页，默认每页最多 20 条。`<` 和 `>` 双向翻页，
+  `r` 恢复会话，`o` 打开原始 transcript 文件。打开规则：在会话里用该会话的
   agent，否则用对话自己的 agent。同一 agent 走原生恢复（会话里原地恢复，保留窗口、
   popup 与 Noema 名字；否则新会话），并开启严格恢复；另一 agent 的对话，或原生恢复
   失败（`+agent-acp-restore-failed-functions`），开一个新会话并自动发送
@@ -703,8 +703,16 @@ list/load/resume/fork/steer 能力。Noema 通过显式钩子补充业务 ID、
 ETAF 聊天界面。macOS 图形窗口默认使用 EGFX Metal，终端使用 ETAF 的文本渲染。
 标题栏可切换同项目会话，显示连接、模型和模式。消息正文用 ETAF Doc，工具结果
 与差异展开后按页浏览，审批和问答用 ETAF 交互组件，文件链接按会话的工作目录
-和 Remote 路由解析。History 在当前视图分页读取会话记录，`/` 查找文字，`C-c C-e`
-回输入。重新连接后会话恢复事件会重建最近一页。
+和 Remote 路由解析。History 在当前视图分页读取会话记录，`/` 查找文字，
+`n` / `p` 在结果之间移动，未搜索时按消息和可操作控件导航。`C-c C-e` 回输入。
+重新连接后会话恢复事件会重建最近一页。
+
+`agent-shell-prompt-compose`、`agent-shell-other-buffer`、`agent-shell-toggle` 和
+`agent-shell-switch-buffer` 进入同一 ETAF 视图。手动切到执行 buffer 也在原窗格
+挂载 ETAF。重载、重启和派生会话等命令以窗格对应的会话为目标。
+编辑时 `M-p` / `M-n` 召回或返回草稿，`M-r` 搜索已发送的输入。
+历史页保留 `b` / `f` 翻页、`o` 回输入和原有的快捷回复，`R` 引用最后一条回复。
+拖入文件和粘贴媒体使用 Agent Shell 的附件处理，草稿同步在会话和输入区之间。
 
 保留 Agent Shell 现有命令、变量、hooks、会话 buffer 和共享 Agent API。
 创建、恢复、队列、审批、问答、工具、日志、模型选择和 Remote 操作仍走

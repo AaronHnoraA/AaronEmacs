@@ -302,8 +302,9 @@ Done
           (should (equal (buffer-name buffer) +agent-history-preview-buffer))
           (should (consp (plist-get (cdr shown) :position)))
           (should-not (plist-get (cdr shown) :focusable))
-          (should (string-prefix-p "Plan with a newline\n"
-                                   (with-current-buffer buffer (buffer-string))))
+          (let ((runtime (etaf-runtime-for-buffer buffer)))
+            (should runtime)
+            (should (string-match-p "Plan with a newline" (prin1-to-string (etaf-runtime-host-tree runtime)))))
           (should (compare-window-configurations layout (current-window-configuration)))
           (funcall state 'exit nil)
           ;; Release the frame; only its empty buffer remains reusable.
@@ -333,6 +334,9 @@ Done
                                  (funcall state 'preview row)
                                  (setq shown (aaron-ui-float-panel-for-buffer
                                               (get-buffer +agent-history-preview-buffer)))
+                                 (redisplay t)
+                                 (should (plist-get (etaf-gpu-info (get-buffer +agent-history-preview-buffer))
+                                                    :active))
                                  (if (eq action 'cancel) (signal 'quit nil) row))
                              (funcall state 'exit nil))))))
               (let ((selected (condition-case nil (+agent-history-read (list row))
@@ -355,16 +359,14 @@ Done
                  (list (cl-loop for i below 40 collect (cons "user" (format "line %d" i)))))))
     (save-window-excursion
       (let ((selected (selected-window))
-            (window (split-window)))
+            (window (split-window))
+            (runtime (etaf-runtime-for-buffer buffer)))
         (set-window-buffer window buffer)
-        (set-window-start window 1)
         (+agent-history--preview-wheel `(wheel-down (,window 1 (0 . 0) 0)))
-        (should (> (window-start window) 1))
-        ;; Point follows, so redisplay keeps the scroll.
-        (should (= (window-point window) (window-start window)))
+        (should (> (etaf-scroll-offset runtime 'history-preview) 0))
         (should (eq (selected-window) selected))
         (+agent-history--preview-wheel `(wheel-up (,window 1 (0 . 0) 0)))
-        (should (= (window-start window) 1))
+        (should (zerop (etaf-scroll-offset runtime 'history-preview)))
         (should (eq (lookup-key (with-current-buffer buffer (current-local-map)) [mouse-1])
                     #'ignore))))
     (should (eq (lookup-key +agent-history-picker-map (kbd "C-M-v"))
@@ -394,6 +396,20 @@ Done
         (should during)
         (should-not (advice-member-p #'+agent-history--switch-frame-a
                                      'handle-switch-frame))))))
+
+(ert-deftest agent-c63-preview-caps-the-first-read ()
+  (let* ((+agent-history-preview-buffer (generate-new-buffer-name " *history-cap*"))
+         (row (list :agent "claude" :id "s" :title "T" :updated (float-time)))
+         (pages (list (cl-loop for i below 90 collect (cons "user" (format "line %d" i)))))
+         (preview (+agent-history--preview-render row pages)))
+    (unwind-protect
+        (with-current-buffer preview
+          (should (= (length (car pages)) 60))
+          (should (cdr pages))
+          (should-not (+agent-history--preview-more))
+          (should (string-match-p "Open the conversation for earlier messages"
+                                  (prin1-to-string (etaf-runtime-host-tree)))))
+      (kill-buffer preview))))
 
 (ert-deftest agent-c63-preview-sits-beside-a-tall-list ()
   (cl-letf (((symbol-function 'frame-char-width) (lambda (&rest _) 10))
@@ -456,21 +472,21 @@ Done
                  (push next asked)
                  (cons (list (cons "assistant" "older")) nil))))
       (with-current-buffer (+agent-history--preview-render row pages)
-        (should (string-match-p "earlier messages load" (buffer-string)))
+        (should (string-match-p "Scroll for earlier messages" (prin1-to-string (etaf-runtime-host-tree))))
         (should (+agent-history--preview-more))
         (should (equal asked '(100)))
         ;; Appended to the cached pages, footer now the start.
         (should (equal (car (last (car pages))) '("assistant" . "older")))
         (should (null (cdr pages)))
-        (should (string-match-p "older\n\n— start of conversation —\\'" (buffer-string)))
+        (should (string-match-p "older.*Start of conversation" (prin1-to-string (etaf-runtime-host-tree))))
         (should-not (+agent-history--preview-more))))))
 
-(ert-deftest agent-c63-view-reads-a-conversation-like-a-file ()
+(ert-deftest agent-c63-view-opens-a-bounded-etaf-reader ()
   (agent-history-tests--home
     (let* ((file (expand-file-name "v.jsonl" home))
            (row (list :agent "claude" :id "v" :file file :title "Long one"
                       :updated (float-time)))
-           (+agent-history-page-bytes 2048))
+           (+agent-history-page-bytes 16384))
       (apply #'agent-history-tests--write file
              (cl-loop for i below 50
                       append (list `((type . "user") (message . ((content . ,(format "q%d" i)))))
@@ -478,16 +494,33 @@ Done
       (let ((buffer (+agent-history-view row)))
         (unwind-protect
             (with-current-buffer buffer
+              (should (etaf-runtime-for-buffer buffer))
+              (when (display-graphic-p)
+                (redisplay t)
+                (should (plist-get (etaf-gpu-info buffer) :active)))
               (should buffer-read-only)
               (should +agent-history-view-mode)
-              ;; Newest loaded, oldest not yet; in reading order.
-              (should (string-match-p "## You\n\nq49\n\n## Agent\n\na49\n\n\\'" (buffer-string)))
-              (should-not (string-match-p "\nq0\n" (buffer-string)))
-              (should (string-match-p "earlier messages: press <" (buffer-string)))
-              (while +agent-history--view-next
-                (+agent-history/view-earlier))
-              (should (string-match-p "start of conversation -->\n\n## You\n\nq0\n" (buffer-string)))
-              (should (= 1 (agent-history-tests--count "^## You\n\nq25$"))))
+              (let ((text (prin1-to-string (etaf-runtime-host-tree))))
+                (should (string-match-p "q49.*a49" text))
+                (should-not (string-match-p "\"q0\"" text)))
+              (let ((count 0))
+                (while (progn
+                         (let ((size (length (plist-get (etaf-value +agent-history--view-page) :entries))))
+                           (should (<= size 20))
+                           (cl-incf count size))
+                         +agent-history--view-next)
+                  (+agent-history/view-earlier))
+                (should (= count 100)))
+              (let ((text (prin1-to-string (etaf-runtime-host-tree))))
+                (should (string-match-p "\"q0\"" text))
+                (should-not (string-match-p "\"q49\"" text)))
+              (write-region "{\"type\":\"user\",\"message\":{\"content\":\"appended while reading\"}}\n"
+                            nil file 'append 'silent)
+              (while (> +agent-history--view-index 0)
+                (+agent-history/view-newer))
+              (let ((text (prin1-to-string (etaf-runtime-host-tree))))
+                (should (string-match-p "\"a49\"" text))
+                (should-not (string-match-p "appended while reading" text))))
           (kill-buffer buffer))))))
 
 (defun agent-history-tests--count (regexp)
