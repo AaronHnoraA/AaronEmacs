@@ -21,8 +21,9 @@ ETAF View 接收展示和交互所需的状态及操作。需要文本编辑时�
   `display` 属性上，保留同一个 image spec 直到关闭 Buffer。按钮只在支持
   Native Canvas 的 GUI 中显示。
 
-用同一份数据、View 和视口对照文本与 EGFX。用 `make ui-test` 跑批量基线；
-图形用例在正常的 macOS GUI 中执行。处理长内容时记录 p95 发布延迟、最大
+用同一份数据、View 和视口对照文本与 EGFX。用 `make ui-test` 跑批量基线。
+在 macOS GUI 中加载 `test/aaron-ui-etaf-tests.el`，再用 `M-x ert` 运行
+Metal、浮窗与 Native Canvas 用例。处理长内容时记录 p95 发布延迟、最大
 停顿、CPU、内存和关闭后的资源回收，覆盖分屏、缩放、中英文输入、选择和撤销。
 [UI 开发规范](../../docs/design/elegant-ui.md#渲染后端与公共-api)
 

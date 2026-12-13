@@ -79,7 +79,8 @@ macOS 精确滚动事件
 
 - **C1** Aaron UI 是 Emacs 自建界面的颜色来源。ETAF UI 组件从
   `aaron-ui-etaf-theme` 接受同一组语义色；切换 Wave、Dragon、Lotus 后，
-  已打开的 ETAF View 读到新 Theme。
+  已打开的 ETAF View 读到新 Theme。ETAF Doc 通过 `aaron-ui-colors`
+  在一次色板合并中解析整组语义色。
 - **C2** 新交互界面优先复用 ETAF UI 的公开组件和 ETAF 的生命周期；
   不为相同按钮、输入或浮层再造本地状态模型。`aaron-ui-board` 服务已有或
   简单的只读报告。

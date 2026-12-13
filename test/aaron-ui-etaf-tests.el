@@ -235,6 +235,21 @@
                      (format "#%06x" (logand #xffffff
                                            (aaron-ui-canvas-color 'bg-panel variant))))))))
 
+(ert-deftest aaron-ui-etaf-markdown-resolves-the-theme-palette-once ()
+  (dolist (aaron-ui-current-variant '(wave dragon lotus))
+    (let ((resolve (symbol-function 'aaron-ui--palette-for-variant))
+          (ink (aaron-ui-color 'fg-main))
+          (panel (aaron-ui-color 'bg-panel))
+          (builds 0))
+      (cl-letf (((symbol-function 'aaron-ui--palette-for-variant)
+                 (lambda (&optional variant)
+                   (cl-incf builds)
+                   (funcall resolve variant))))
+        (let ((markdown (aaron-ui-etaf-markdown-palette)))
+          (should (equal (alist-get :ink markdown) ink))
+          (should (equal (alist-get :table-header markdown) panel))
+          (should (= builds 1)))))))
+
 (ert-deftest aaron-ui-starter-runs-actions-and-keeps-native-notes ()
   (require 'aaron-ui-starter)
   (let ((aaron-ui-starter--buffer-name " *Aaron UI starter test*")
@@ -295,6 +310,28 @@
             (should (= mounts 2))))
       (when-let* ((buffer (get-buffer aaron-ui-starter--buffer-name)))
         (kill-buffer buffer)))))
+
+(ert-deftest aaron-ui-starter-native-canvas-refreshes-the-displayed-image ()
+  (require 'aaron-ui-starter)
+  (skip-unless (aaron-ui-native-canvas-available-p))
+  (let ((aaron-ui-starter--canvas-buffer-name " *Aaron UI Canvas test*")
+        buffer)
+    (unwind-protect
+        (save-window-excursion
+          (aaron-ui-starter-canvas)
+          (setq buffer (get-buffer aaron-ui-starter--canvas-buffer-name))
+          (should (window-live-p (get-buffer-window buffer)))
+          (with-current-buffer buffer
+            (let ((image aaron-ui-starter--image)
+                  (pixel (aref aaron-ui-starter--pixels 0)))
+              (should (eq (plist-get (cdr image) :type) 'canvas))
+              (aaron-ui-starter-redraw-canvas)
+              (should (text-property-any (point-min) (point-max) 'display image))
+              (should (eq aaron-ui-starter--image image))
+              (should (/= (aref aaron-ui-starter--pixels 0) pixel))))
+          (kill-buffer buffer)
+          (should-not (get-buffer aaron-ui-starter--canvas-buffer-name)))
+      (when (buffer-live-p buffer) (kill-buffer buffer)))))
 
 (etaf-define-component aaron-ui-etaf-test-host (&key surface)
   "Mount the preview under SURFACE as a floating host would."

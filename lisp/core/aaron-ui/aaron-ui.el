@@ -350,13 +350,25 @@ Canvas image support and refresh API."
         (aaron-ui--resolve-color (car value) palette (cons token seen)))
        (t value))))))
 
+(defun aaron-ui--color-from-palette (token palette &optional fallback)
+  "Resolve TOKEN in PALETTE, or return FALLBACK if one was supplied."
+  (or (aaron-ui--resolve-color token palette nil)
+      fallback
+      (error "Unknown aaron-ui color token: %S" token)))
+
 (defun aaron-ui-color (token &optional fallback variant)
   "Return resolved color string for TOKEN in VARIANT.
 Return FALLBACK when TOKEN is unknown.  String TOKEN values are returned as-is."
-  (or (aaron-ui--resolve-color token (aaron-ui--palette-for-variant variant) nil)
-      fallback
-      (and (stringp token) token)
-      (error "Unknown aaron-ui color token: %S" token)))
+  (aaron-ui--color-from-palette token (aaron-ui--palette-for-variant variant) fallback))
+
+(defun aaron-ui-colors (mapping &optional variant)
+  "Resolve the color tokens in MAPPING from one palette for VARIANT.
+MAPPING is an alist of (KEY . TOKEN) entries.  Return a new alist in the
+same order, with each TOKEN replaced by its resolved color."
+  (let ((palette (aaron-ui--palette-for-variant variant)))
+    (mapcar (lambda (entry)
+              (cons (car entry) (aaron-ui--color-from-palette (cdr entry) palette)))
+            mapping)))
 
 (defun aaron-ui-token (token &optional fallback variant)
   "Return resolved design TOKEN for VARIANT, or FALLBACK when unknown."

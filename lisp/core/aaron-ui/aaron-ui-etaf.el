@@ -84,18 +84,17 @@ are forwarded to `etaf-mount', including any explicit :renderer choice."
 
 (defun aaron-ui-etaf-markdown-palette ()
   "Return the shared ETAF Doc colors for the current Aaron theme."
-  (mapcar (lambda (entry)
-            (cons (car entry) (aaron-ui-color (cdr entry))))
-          '((:ink . fg-main) (:muted . fg-muted) (:faint . fg-faint)
-            (:heading . fg-strong) (:accent . accent-cyan)
-            (:accent-soft . bg-surface-strong) (:panel . bg-panel)
-            (:code-bg . bg-code) (:border . border-subtle)
-            (:quote-bg . bg-elevated) (:quote-bar . accent-blue)
-            (:table-header . bg-panel) (:table-stripe . bg-elevated)
-            (:ok . accent-green) (:ok-soft . bg-success)
-            (:warn . accent-yellow) (:warn-soft . bg-elevated)
-            (:danger . accent-red-strong) (:danger-soft . bg-danger)
-            (:important . accent-mauve) (:important-soft . bg-elevated))))
+  (aaron-ui-colors
+   '((:ink . fg-main) (:muted . fg-muted) (:faint . fg-faint)
+     (:heading . fg-strong) (:accent . accent-cyan)
+     (:accent-soft . bg-surface-strong) (:panel . bg-panel)
+     (:code-bg . bg-code) (:border . border-subtle)
+     (:quote-bg . bg-elevated) (:quote-bar . accent-blue)
+     (:table-header . bg-panel) (:table-stripe . bg-elevated)
+     (:ok . accent-green) (:ok-soft . bg-success)
+     (:warn . accent-yellow) (:warn-soft . bg-elevated)
+     (:danger . accent-red-strong) (:danger-soft . bg-danger)
+     (:important . accent-mauve) (:important-soft . bg-elevated))))
 
 (defun aaron-ui-etaf-theme (&optional variant)
   "Return ETAF and ETAF UI Theme tokens for Aaron VARIANT.

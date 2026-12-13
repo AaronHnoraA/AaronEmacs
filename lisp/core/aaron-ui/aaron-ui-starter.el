@@ -8,6 +8,7 @@
 
 (defconst aaron-ui-starter--buffer-name "*Emacs UI Starter*")
 (defconst aaron-ui-starter--notes-buffer-name "*UI Starter Notes*")
+(defconst aaron-ui-starter--canvas-buffer-name "*UI Starter Canvas*")
 (defvar-local aaron-ui-starter--updates nil)
 (defvar-local aaron-ui-starter--graphics nil)
 
@@ -46,7 +47,7 @@
   (interactive)
   (unless (aaron-ui-native-canvas-available-p)
     (user-error "This frame has no Emacs Native Canvas"))
-  (let ((buffer (get-buffer-create "*UI Starter Canvas*")))
+  (let ((buffer (get-buffer-create aaron-ui-starter--canvas-buffer-name)))
     (with-current-buffer buffer
       (unless aaron-ui-starter--image
         (aaron-ui-starter-canvas-mode)
