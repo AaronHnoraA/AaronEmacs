@@ -24,6 +24,7 @@
 ;; 仓库按需改
 (setq package-archives
       '(("etaf"   . "https://etaf.top/packages/")
+        ("egfx"   . "https://emacs-gfx.github.io/packages/")
         ("melpa"  . "https://melpa.org/packages/")
         ("gnu"    . "https://elpa.gnu.org/packages/")
         ("nongnu" . "https://elpa.nongnu.org/nongnu/")

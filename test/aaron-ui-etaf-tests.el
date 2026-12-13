@@ -9,6 +9,31 @@
 (require 'aaron-ui-activity)
 (require 'aaron-ui-performance)
 
+(ert-deftest aaron-ui-shares-surface-colors-across-renderers ()
+  (dolist (variant '(wave dragon lotus))
+    (let* ((face (aaron-ui-surface-face 'panel variant))
+           (color (plist-get face :background))
+           (theme (aaron-ui-etaf-theme variant)))
+      (should (equal color (plist-get theme :ui-panel-bg)))
+      (should (equal (downcase color)
+                     (format "#%06x" (logand #xffffff
+                                           (aaron-ui-canvas-color 'bg-panel variant))))))))
+
+(ert-deftest aaron-ui-graphics-starter-uses-a-terminal-view-in-batch ()
+  (require 'aaron-ui-starter)
+  (let ((buffer (generate-new-buffer " *Aaron UI starter test*")))
+    (unwind-protect
+        (progn
+          (aaron-ui-etaf-mount-graphics buffer (etaf-view (aaron-ui-starter-page)))
+          (let ((runtime (etaf-runtime-for-buffer buffer)))
+            (should runtime)
+            (etaf-focus runtime 'update-view)
+            (etaf-activate runtime)
+            (etaf-runtime-flush runtime)
+            (with-current-buffer buffer
+              (should (string-match-p "Updates: 1" (buffer-string))))))
+      (kill-buffer buffer))))
+
 (etaf-define-component aaron-ui-etaf-test-host (&key surface)
   "Mount the preview under SURFACE as a floating host would."
   :setup (etaf-surface-provide surface)

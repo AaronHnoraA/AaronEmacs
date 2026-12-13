@@ -11,6 +11,26 @@
 (require 'etaf)
 (require 'etaf-ui)
 
+(declare-function etaf-gpu-available-p "etaf-gpu" (&optional buffer-or-name))
+
+(defun aaron-ui-etaf-mount-graphics (buffer-or-name view &optional options)
+  "Mount VIEW with EGFX in a graphical frame and text in a terminal.
+OPTIONS are forwarded to `etaf-mount'.  A graphical frame with an
+unavailable EGFX renderer signals an error before mounting."
+  (let* ((buffer (get-buffer buffer-or-name))
+         (window (and buffer (get-buffer-window buffer t)))
+         (frame (and window (window-frame window)))
+         (renderer
+          (if (display-graphic-p frame)
+              (progn
+                (require 'etaf-gpu)
+                (unless (etaf-gpu-available-p buffer)
+                  (user-error "EGFX is unavailable for this frame"))
+                'gpu)
+            'text)))
+    (etaf-mount buffer-or-name view
+                (plist-put (copy-sequence options) :renderer renderer))))
+
 (defvar aaron-ui-etaf--theme-ref nil
   "Shared reactive Theme for Aaron UI ETAF applications.")
 
@@ -18,21 +38,22 @@
   "Return ETAF and ETAF UI Theme tokens for Aaron VARIANT.
 VARIANT defaults to the currently selected Aaron theme."
   (let* ((variant (or variant aaron-ui-current-variant))
-         (bg (aaron-ui-color 'bg-base nil variant))
-         (fg (aaron-ui-color 'fg-main nil variant)))
+         (content (aaron-ui-surface-face 'content variant))
+         (bg (plist-get content :background))
+         (fg (plist-get content :foreground)))
     (append
      (list :bgcolor bg :color fg
            :ui-mode (if (eq variant 'lotus) 'light 'dark))
      (etaf-ui-theme-tokens
       (list :bg bg :fg fg
-            :panel (aaron-ui-color 'bg-panel nil variant)
-            :track (aaron-ui-color 'bg-elevated nil variant)
+            :panel (plist-get (aaron-ui-surface-face 'panel variant) :background)
+            :track (plist-get (aaron-ui-surface-face 'control variant) :background)
             :border (aaron-ui-color 'border-subtle nil variant)
             :muted (aaron-ui-color 'fg-muted nil variant)
             :dim (aaron-ui-color 'fg-faint nil variant)
             :accent (aaron-ui-color 'accent-cyan nil variant)
             :accent-fg bg
-            :accent-soft (aaron-ui-color 'bg-surface-strong nil variant)
+            :accent-soft (plist-get (aaron-ui-surface-face 'selection variant) :background)
             :success (aaron-ui-color 'accent-green nil variant)
             :success-bg (aaron-ui-color 'bg-success nil variant)
             :warning (aaron-ui-color 'accent-yellow nil variant)

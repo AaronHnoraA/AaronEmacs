@@ -366,6 +366,27 @@ Return FALLBACK when TOKEN is unknown.  String TOKEN values are returned as-is."
       (and (stringp token) token)
       (error "Unknown aaron-ui design token: %S" token)))
 
+(defconst aaron-ui--surfaces
+  '((content bg-base fg-main)
+    (panel bg-panel fg-main)
+    (control bg-elevated fg-main)
+    (selection bg-surface-strong fg-main))
+  "Semantic backgrounds and foregrounds shared by the UI renderers.")
+
+(defun aaron-ui-surface-face (role &optional variant)
+  "Return the resolved face attributes for surface ROLE in VARIANT."
+  (let ((surface (assq role aaron-ui--surfaces)))
+    (unless surface (error "Unknown Aaron UI surface %S" role))
+    (list :background (aaron-ui-color (nth 1 surface) nil variant)
+          :foreground (aaron-ui-color (nth 2 surface) nil variant))))
+
+(defun aaron-ui-canvas-color (token &optional variant)
+  "Return opaque ARGB32 for the Aaron UI color TOKEN in VARIANT."
+  (let ((color (aaron-ui-color token nil variant)))
+    (unless (string-match-p (rx string-start "#" (= 6 xdigit) string-end) color)
+      (error "Canvas requires a six-digit RGB color, got %S" color))
+    (logior #xff000000 (string-to-number (substring color 1) 16))))
+
 (defun aaron-ui-css-tokens (&optional variant)
   "Return deterministic CSS custom properties for VARIANT."
   (let ((variant (or variant aaron-ui-current-variant aaron-ui-default-variant)))

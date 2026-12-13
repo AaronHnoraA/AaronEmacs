@@ -37,22 +37,26 @@ TTY 入口退回普通 buffer。隐藏保留页签与筛选状态，并停止页
 
 | 用途 | 默认 API |
 | --- | --- |
-| 普通界面、列表、按钮、布局 | `etaf-view`、`etaf-define-component`、ETAF Runtime 和 ETAF UI 公共组件。Ebox 与 ECSS 承载布局和样式。 |
+| 图形应用、列表、按钮、布局 | `etaf-view`、ETAF UI 和 `aaron-ui-etaf-mount-graphics`。Ebox 与 ECSS 承载布局和样式，EGFX 绘制图形 View。 |
 | 状态与主题 | `etaf-ref`、`etaf-set-value`、`aaron-ui-etaf-provide-theme`。应用持有业务状态，ETAF 接收渲染需要的状态。 |
 | 编辑与窗口 | 原生 Buffer、Window、Keymap 和 Minibuffer，保留输入法、选择、撤销、搜索与项目上下文。 |
 | Markdown | `etaf-doc-markdown-parse`、`etaf-doc-markdown-view-block`。应用控制解析时机、缓存和链接动作。 |
 | 自由绘制、动画与动态像素 | `aaron-ui-native-canvas-available-p` 按 frame 检查，`create-image` 的 `canvas` 类型与 `canvas-refresh`。刷新时传入实际挂在 buffer 上的 image spec。 |
-| GPU 密集图形、完整 Web 应用 | 按需评估 EGFX 的 GPU 与原生 WebView。ETAF GPU surface 有独立接口和生命周期。 |
+| 应用脚手架 | [Emacs UI 基础工程](../../templates/emacs-ui/README.md)。图形窗口检查 EGFX，TTY 使用同一 View 的文本后端。 |
 
 新 UI 按事件更新可见内容，合并突发事件，I/O 走异步。画布按组件或视口
-控制像素大小。Cocoa 上的 Canvas 刷新会复制源位图，大面积频繁更新要按
+控制像素大小。EGFX 用于 ETAF 的图形 View，Native Canvas 像素组件用原生
+Buffer 的图像显示承载，分别管理合成层与像素资源的生命周期。Cocoa 上的
+Canvas 刷新会复制源位图，大面积频繁更新要按
 实际显示尺寸验证。浏览器引擎、Electron、Qt 与 EAF 需要独立的兼容性
 或测量依据。开发前查看当前官方 API 和示例。替换已有应用前比较功能和
 性能，并验证 macOS Retina、多窗口、中文输入法与长会话。
 [ETAF 官网](https://etaf.top/zh-cn/) · [增量更新与发布](https://etaf.top/zh-cn/incremental-updates-and-publication/) · [GPU 画布](https://etaf.top/zh-cn/gpu-surfaces/) · [ETAF Doc](https://etaf.top/packages/etaf-doc/)
 
-依赖通过 ETAF 官方包归档安装。本次验证使用 ETAF 0.3.25、ETAF UI 0.3.21、
-ETAF Doc 0.1.2、Ebox 3.1.19 和 ECSS 0.1.5。
+ETAF 系列通过 ETAF 官方包归档安装，EGFX 通过 Emacs GFX 包归档安装。
+图形端使用匹配架构的预编译 EGFX 原生模块。验收用
+`etaf-gpu-info` 检查实际激活的后端，并固定输入和 View 对照性能。
+[EGFX 包归档](https://emacs-gfx.github.io/packages/) · [预编译模块](https://etaf.top/native/)
 
 ## 契约
 
