@@ -226,13 +226,13 @@ An owned ETAF View is unmounted.  A caller's buffer is killed only when its
             (aaron-ui-float-view-mode -1)
             (setq header-line-format (aaron-ui-float--panel-header-before panel)
                   aaron-ui-float--current nil))
-          (ignore-errors (posframe-hide buffer))
-          (ignore-errors (posframe-delete-frame buffer))
-          (aaron-ui-float--focus-parent panel)
           (when (and (aaron-ui-float--panel-owned panel)
                      (fboundp 'etaf-runtime-for-buffer))
             (when-let* ((runtime (etaf-runtime-for-buffer buffer)))
               (ignore-errors (etaf-unmount runtime))))
+          ;; EGFX releases its native surface while the child frame is live.
+          (ignore-errors (posframe-delete-frame buffer))
+          (aaron-ui-float--focus-parent panel)
           (when-let* ((callback (aaron-ui-float--panel-on-close panel)))
             (condition-case err (funcall callback panel)
               (error (message "Aaron float close callback: %s"
@@ -348,7 +348,8 @@ This GUI-only API does not change the parent frame's window layout."
       (push panel aaron-ui-float--panels))
     (when (aaron-ui-float-visible-p panel)
       (aaron-ui-float--remember panel))
-    (let* ((size (aaron-ui-float--panel-size panel))
+    (let* ((posframe-mouse-banish-function #'ignore)
+           (size (aaron-ui-float--panel-size panel))
            (width (or (car-safe size)
                       (aaron-ui-float--dimension
                        (aaron-ui-float--panel-width panel) parent 'width)))

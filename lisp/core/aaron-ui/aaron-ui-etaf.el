@@ -10,21 +10,60 @@
 (require 'aaron-ui)
 (require 'etaf)
 (require 'etaf-ui)
+(require 'aaron-ui-etaf-inline)
 
 (declare-function etaf-gpu-available-p "etaf-gpu" (&optional buffer-or-name))
+
+(defun aaron-ui-etaf--probe-dedicated-window (probe frame window)
+  "Let ETAF's temporary font PROBE use FRAME's dedicated WINDOW."
+  (if-let* (((window-live-p window))
+            ((eq (window-frame window) frame))
+            (dedication (window-dedicated-p window)))
+      (with-selected-window window
+        ;; ETAF 0.3.25 swaps in a temporary Latin/CJK sample using
+        ;; save-window-excursion, which restores the selected frame's layout.
+        (unwind-protect
+            (progn
+              (set-window-dedicated-p window nil)
+              (funcall probe frame window))
+          (when (window-live-p window)
+            (set-window-dedicated-p window dedication))))
+    (funcall probe frame window)))
+
+(with-eval-after-load 'etaf-gpu
+  (advice-add 'etaf--gpu-probe-frame-fonts :around
+              #'aaron-ui-etaf--probe-dedicated-window)
+  (require 'aaron-ui-etaf-scroll))
+
+(defun aaron-ui-etaf--frame (buffer-or-name)
+  "Find the frame for BUFFER-OR-NAME, preferring the selected window."
+  (let* ((buffer (get-buffer buffer-or-name))
+         (window (and buffer
+                      (if (eq (window-buffer (selected-window)) buffer)
+                          (selected-window)
+                        (get-buffer-window buffer t)))))
+    (if window (window-frame window) (selected-frame))))
+
+(defun aaron-ui-etaf--default-renderer (mount buffer-or-name view &optional options)
+  "Default MOUNT to GPU on graphical frames and respect explicit OPTIONS."
+  (funcall mount buffer-or-name view
+           (if (plist-member options :renderer)
+               options
+             (plist-put (copy-sequence options) :renderer
+                        (if (display-graphic-p (aaron-ui-etaf--frame buffer-or-name))
+                            'auto
+                          'text)))))
 
 (defun aaron-ui-etaf-mount-graphics (buffer-or-name view &optional options)
   "Mount VIEW with EGFX in a graphical frame and text in a terminal.
 OPTIONS are forwarded to `etaf-mount'.  A graphical frame with an
 unavailable EGFX renderer signals an error before mounting."
-  (let* ((buffer (get-buffer buffer-or-name))
-         (window (and buffer (get-buffer-window buffer t)))
-         (frame (and window (window-frame window)))
+  (let* ((frame (aaron-ui-etaf--frame buffer-or-name))
          (renderer
           (if (display-graphic-p frame)
               (progn
                 (require 'etaf-gpu)
-                (unless (etaf-gpu-available-p buffer)
+                (unless (etaf-gpu-available-p (get-buffer buffer-or-name))
                   (user-error "EGFX is unavailable for this frame"))
                 'gpu)
             'text)))

@@ -58,6 +58,10 @@ ETAF 系列通过 ETAF 官方包归档安装，EGFX 通过 Emacs GFX 包归档�
 `etaf-gpu-info` 检查实际激活的后端，并固定输入和 View 对照性能。
 [EGFX 包归档](https://emacs-gfx.github.io/packages/) · [预编译模块](https://etaf.top/native/)
 
+图形 ETAF 挂载默认选用 EGFX，终端挂载使用文本后端。macOS 精确滚动事件
+以视口像素位移更新 EGFX 内容层，跨整行时同步 Ebox 的滚动位置。
+`aaron-ui-etaf-trackpad-scroll-speed` 默认 1.0，普通鼠标滚轮使用 ETAF 的刻度。
+
 ## 契约
 
 - **C1** Aaron UI 是 Emacs 自建界面的颜色来源。ETAF UI 组件从
@@ -75,7 +79,8 @@ ETAF 系列通过 ETAF 官方包归档安装，EGFX 通过 Emacs GFX 包归档�
 - **C5** ETAF、ETAF UI、ETAF Doc 和 posframe 在启动时只登记包与命令；首次打开相关
   页面或浮窗时才加载实现。
 - **C6** Markdown 文档浮窗在打开时读取并解析本地文档，使用 ETAF Doc 的
-  Markdown 渲染器、目录和滚动容器；链接跳到本页标题或打开对应文档。
+  Markdown 渲染器、目录和滚动容器。鼠标和键盘都可激活网页链接、本页标题
+  与跨文档标题链接。页内导航复用浮窗，保留鼠标位置。
   `config-manual-panel` 展示仓库现有的 Config 设计文档，TTY 打开原文件。
 - **C7** 启动 Dashboard 的 `[config]` 仍调用原生 `config-board`，设置的
   控件、校验和保存只由 Customize 与 Config 后端负责。

@@ -10,6 +10,7 @@
 (require 'subr-x)
 (require 'aaron-ui-etaf)
 (require 'etaf-doc)
+(require 'url-util)
 
 (autoload 'config-board "config-tools" nil t)
 (autoload '+config/ask-agent "tools/agent/config" nil t)
@@ -27,7 +28,7 @@
   "Return the Host reference for Markdown heading ID."
   (intern (format "aaron-ui-doc-%s" id)))
 
-(defun aaron-ui-docs--palette ()
+(defun aaron-ui-docs-palette ()
   "Return the semantic Markdown colors for the current Aaron theme."
   (mapcar (lambda (entry)
             (cons (car entry) (aaron-ui-color (cdr entry))))
@@ -42,26 +43,47 @@
             (:danger . accent-red-strong) (:danger-soft . bg-danger)
             (:important . accent-mauve) (:important-soft . bg-elevated))))
 
+(defun aaron-ui-docs--decode-url-part (part)
+  "Decode a Markdown link's path or fragment PART as UTF-8."
+  (decode-coding-string (url-unhex-string (encode-coding-string part 'utf-8)) 'utf-8))
+
 (defun aaron-ui-docs--follow-link (url file actions)
   "Follow Markdown URL relative to FILE, keeping ACTIONS on linked pages."
   (cond
    ((string-match-p "\\`[[:alpha:]][[:alnum:]+.-]*:" url)
     (browse-url url))
    (t
-    (let* ((parts (split-string url "#"))
-           (relative (car parts))
-           (heading (cadr parts)))
-      (cond
-       ((and (string-empty-p relative) heading)
-        (etaf-scroll-into-view
-         (etaf-runtime-for-buffer (current-buffer))
-         (aaron-ui-docs--heading-ref heading) 'start))
-       (t
+    (let* ((separator (string-search "#" url))
+           (relative (aaron-ui-docs--decode-url-part (substring url 0 separator)))
+           (heading (and separator
+                         (aaron-ui-docs--decode-url-part (substring url (1+ separator))))))
+      (if (string-empty-p relative)
+          (aaron-ui-docs--scroll-to (etaf-runtime-for-buffer (current-buffer)) heading)
         (let ((target (expand-file-name relative (file-name-directory file))))
           (if (and (file-readable-p target)
                    (equal (downcase (or (file-name-extension target) "")) "md"))
-              (aaron-ui-document-panel target nil actions)
-            (find-file target)))))))))
+              (when-let* ((panel (aaron-ui-document-panel target nil actions))
+                          (window (aaron-ui-float-content-window panel))
+                          (runtime (etaf-runtime-for-buffer (window-buffer window))))
+                (etaf-next-tick
+                 (lambda ()
+                   (when (etaf-runtime-mounted-p runtime)
+                     (aaron-ui-docs--scroll-to runtime heading)))))
+            (let ((parent (frame-parent (selected-frame))))
+              (when (frame-live-p parent)
+                (select-frame-set-input-focus parent))
+              (find-file target)))))))))
+
+(defun aaron-ui-docs--scroll-to (runtime heading)
+  "Scroll RUNTIME to HEADING, or the start when HEADING is absent."
+  (when runtime
+    (etaf-runtime-flush runtime)
+    (if (and heading (not (string-empty-p heading)))
+        (let ((ref (aaron-ui-docs--heading-ref heading)))
+          (if (etaf-runtime-host-node runtime ref)
+              (etaf-scroll-into-view runtime ref 'start)
+            (message "文档里没有这个标题：%s" heading)))
+      (etaf-scroll-to runtime 'aaron-ui-docs-scroll 0))))
 
 (defun aaron-ui-docs--navigate (delta)
   "Move DELTA entries through the document reader history."
@@ -165,7 +187,7 @@ Run ON-SELECT after jumping when the outline is in a drawer."
          (toolbar (or actions compact-outline))
          (rows (max 12 (or (cdr viewport) 32)))
          (body-height (max 6 (- rows (if toolbar 3 1))))
-         (env (list :palette (aaron-ui-docs--palette)
+         (env (list :palette (aaron-ui-docs-palette)
                     :features (plist-get document :features)
                     :line-grid t
                     :open-link (lambda (url)
@@ -258,7 +280,11 @@ label/function pair.  TTY opens the original file."
         (if aaron-ui-docs--panel
             (progn
               (etaf-set-value aaron-ui-docs--entry page)
-              (aaron-ui-float-reopen aaron-ui-docs--panel))
+              (if (and (aaron-ui-float-visible-p aaron-ui-docs--panel)
+                       (eq (selected-frame)
+                           (aaron-ui-float-panel-frame aaron-ui-docs--panel)))
+                  aaron-ui-docs--panel
+                (aaron-ui-float-reopen aaron-ui-docs--panel)))
           (setq aaron-ui-docs--entry (etaf-ref page)
                 aaron-ui-docs--panel
                 (aaron-ui-float-show-view
