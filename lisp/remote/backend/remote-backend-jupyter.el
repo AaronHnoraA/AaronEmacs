@@ -68,8 +68,11 @@
   (when model
     (let* ((directory (equal (remote-jupyter--get 'type model) "directory"))
            (writable (eq t (remote-jupyter--get 'writable model)))
-           (modified (date-to-time (remote-jupyter--get 'lastModified model)))
-           (created (date-to-time (remote-jupyter--get 'created model)))
+           ;; Dired and visited-file bookkeeping expect file-attribute lists.
+           (modified (time-convert
+                      (date-to-time (remote-jupyter--get 'lastModified model)) 'list))
+           (created (time-convert
+                     (date-to-time (remote-jupyter--get 'created model)) 'list))
            (owner (if (eq id-format 'string) "jupyter" -1)))
       (list directory 1 owner owner modified modified created
             (remote-jupyter--get 'size model)

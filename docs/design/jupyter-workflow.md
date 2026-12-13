@@ -402,7 +402,8 @@ Jupyter session，因此工作目录与 notebook 所在目录一致。服务器 
 `/user/alice/` 或其他代理前缀仍是 HTTP base path，不是 OS 路径。
 
 目录、读写、复制、重命名和删除经 `noema:api:jupyter-cell:server-file`
-处理。文件 API 不提供 shell、Git 或 LSP 进程，所以使用标准 Dired；补全和
+处理。后端把服务器返回的时间戳转换为文件属性所用的时间列表，供 Dired 和
+文件修改时间检查使用。文件 API 不提供 shell、Git 或 LSP 进程，所以使用标准 Dired；补全和
 检查仍可以经 notebook 的 kernel 协议完成。需要远端 shell/LSP 时，应使用
 已有的 `/fs:TARGET:/真实路径` 工作区。`:kind gateway` 不提供 Contents 挂载。
 

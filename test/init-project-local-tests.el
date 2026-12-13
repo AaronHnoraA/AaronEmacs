@@ -16,6 +16,17 @@
         (should (member root safe-local-variable-directories))
         (should (member (abbreviate-file-name root) trusted-content))))))
 
+(ert-deftest local-trust-c1-default-roots-replace-prebuilt-global-trust ()
+  "A prebuilt dump must not extend trust to unrelated directories."
+  (let ((trusted-content :all)
+        (safe-local-variable-directories nil))
+    (aaron-trust-default-local-variable-directories)
+    (should (member (abbreviate-file-name (file-truename user-emacs-directory))
+                    trusted-content))
+    (with-temp-buffer
+      (setq buffer-file-truename "/tmp/unapproved-project/note.el")
+      (should-not (aaron-trusted-content-p)))))
+
 (ert-deftest local-trust-c1-trusted-directory-enables-local-variables ()
   "Trusted content gets the full local-variable policy."
   (let* ((root (make-temp-file "local-trust-root-" t))

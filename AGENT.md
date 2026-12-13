@@ -38,7 +38,8 @@ falls within the task's scope.
 
 ## Project Model
 
-This is a personal Emacs configuration for macOS, currently targeting Emacs 31.
+This is a personal Emacs configuration for macOS, currently targeting the
+prebuilt Emacs+ 32 GUI. Emacs 31 is the rollback version.
 It uses `package.el` and `use-package`; do not introduce `straight.el`,
 `elpaca`, or a second package-management stack.
 
@@ -301,7 +302,7 @@ Keep these rules:
 
 ## Runtime Builds (GNU Emacs and Neomacs)
 
-This configuration runs on GNU Emacs 31 and, in principle, on Neomacs, which
+This configuration runs on GNU Emacs 32 and 31 and, in principle, on Neomacs, which
 tracks the GNU Emacs 31.1 Lisp layer but not its C/Objective-C runtime.  The
 Neomacs 0.0.20 is an optional startup trial through `bin/neomacs-trial` only;
 its patches live in `lisp/os/neomacs/trial.el`. GNU Emacs remains the default.

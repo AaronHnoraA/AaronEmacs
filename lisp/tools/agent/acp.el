@@ -189,9 +189,10 @@ repository; each once, and never DIRECTORY itself."
     (nreverse homes)))
 
 (defun +agent-acp-list-saved (state directory buffer on-success on-failure)
-  "List saved conversations of DIRECTORY and of the folders it belongs to (C55).
-The provider's own session/list answers each: DIRECTORY, then BUFFER's project
-root and the project enclosing DIRECTORY's repository (`+agent-acp--saved-homes').
+  "List saved conversations in DIRECTORY and its enclosing projects (C55).
+Query the provider's session/list for DIRECTORY, BUFFER's project root,
+and the project enclosing DIRECTORY's repository.  See
+`+agent-acp--saved-homes'.
 A conversation from one of those carries `+agent-acp-home', where it must be
 resumed.  ON-SUCCESS gets the list; ON-FAILURE gets (ERROR RAW) when
 DIRECTORY's own listing fails.  A failed extra listing only omits its rows."

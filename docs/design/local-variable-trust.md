@@ -16,12 +16,14 @@ Emacs 原生 `trusted-content` 按文件或目录前缀信任内容；
 `~/Documents/Noema/` 与 Emacs 配置目录默认完整信任：文件内容使用
 `trusted-content`，目录变量使用 `safe-local-variable-directories`。没有启用
 全局 `:all`；调用方显式禁用本地变量或 `eval` 时仍遵守禁用设置。
+预编译 Emacs 若从 dump 带入全局 `:all`，配置在登记默认根时恢复按目录信任。
 `.dir-locals.el` 位于项目根时，批准其来源目录也覆盖使用它的项目文件。
 
 ## 契约
 
 - **C1** 两个默认目录中的文件与目录变量可直接应用，其他目录的未知变量先询问。
   测试：`local-trust-c1-default-roots-are-trusted`、
+  `local-trust-c1-default-roots-replace-prebuilt-global-trust`、
   `local-trust-c1-trusted-directory-enables-local-variables`；Noema 根目录的
   `*scratch*` 已做启动后的目录变量应用验证。
 - **C2** 对未知项目按 `+` 后，该 `.dir-locals.el` 的来源目录被保存，下次访问

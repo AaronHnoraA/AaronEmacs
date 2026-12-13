@@ -98,7 +98,7 @@ Detailed operational documentation lives in [`docs/`](docs). The documents thems
 
 ## Environment Assumptions
 
-- The primary target is macOS GUI Emacs, currently maintained around Emacs 31.
+- The primary target is the prebuilt Emacs+ 32 GUI on Apple Silicon macOS.
 - [Neomacs](docs/design/neomacs-compat.md) was evaluated as an alternative runtime and the migration is
   paused at 0.0.18: xwidgets render at half size on HiDPI displays, which no configuration change can
   fix. `lisp/os/neomacs/config.el` stays as the single build boundary - it renames Neomacs' physical

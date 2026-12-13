@@ -139,6 +139,9 @@ the hash to keep the visited file recognizable."
 ;; additional directory approvals made through Emacs' confirmation prompt.
 (defun aaron-trust-default-local-variable-directories ()
   "Trust the Noema documents and Emacs configuration directories."
+  ;; Some prebuilt dumps start with global trust.  Restore the directory policy.
+  (when (and (boundp 'trusted-content) (eq trusted-content :all))
+    (setq trusted-content nil))
   (dolist (directory (list (expand-file-name "~/Documents/Noema/")
                            (file-truename user-emacs-directory)))
     (let ((directory (file-name-as-directory directory)))

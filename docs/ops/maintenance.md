@@ -5,12 +5,12 @@
 ## Emacs+ 预编译版
 
 本机 `/Applications/Emacs.app` 由本仓库管理，不由 Homebrew formula/cask 或 Nix 管理。
-Apple Silicon macOS 26+ 使用 emacs-plus 官方 cask 发布的二进制资产；版本、构建号与
-SHA256 固定在 `config/emacs-binary.mk`。
+Apple Silicon macOS 26+ 使用 Emacs+ 官方主分支 cask 发布的预编译包，以使用 Emacs 32 的
+canvas。渠道、版本、构建号与 SHA256 固定在 `config/emacs-binary.mk`。
 
 ```sh
 make emacs-binary-install  # 安装锁定版本，替换 /Applications/Emacs.app
-make emacs-binary-update   # 读取官方 cask 的最新版，安装并更新锁文件
+make emacs-binary-update   # 从锁定渠道读取最新构建，安装并更新锁文件
 make emacs-binary-verify   # 检查 Emacs、emacsclient、NS、模块与 xwidgets
 ```
 

@@ -429,7 +429,7 @@
           (should-not (advice-member-p (cdr pair) (car pair))))))))
 
 (ert-deftest remote-tramp-rpc-verified-install-drops-retired-shims ()
-  "The verified release installs current shims and none fixed upstream."
+  "Install only shims supported by each Emacs version."
   (let ((original-require (symbol-function 'require))
         (remote-backend-tramp-rpc--connection-shape nil)
         (remote-backend-tramp-rpc--probe-slot nil))
@@ -449,18 +449,21 @@
               (pcase-dolist (`(,symbol . ,advice)
                              remote-backend-tramp-rpc--retired-shims)
                 (advice-add symbol :around advice))
-              (remote-backend-tramp-rpc-install)
-              (pcase-dolist (`(,symbol . ,advice)
-                             remote-backend-tramp-rpc--retired-shims)
-                (should-not (advice-member-p advice symbol)))
-              (should remote-backend-tramp-rpc--connection-shape)
-              (should (integerp remote-backend-tramp-rpc--probe-slot))
-              (dolist (shim remote-backend-tramp-rpc--shims)
-                (should (advice-member-p (nth 3 shim) (nth 1 shim))))
-              ;; A second install, as a package reload runs, is idempotent.
-              (remote-backend-tramp-rpc-install)
-              (dolist (shim remote-backend-tramp-rpc--shims)
-                (should (advice-member-p (nth 3 shim) (nth 1 shim)))))
+              (dolist (major '(31 32))
+                (let ((emacs-major-version major))
+                  ;; A second install, as a package reload runs, is idempotent.
+                  (dotimes (_ 2)
+                    (remote-backend-tramp-rpc-install)
+                    (pcase-dolist (`(,symbol . ,advice)
+                                   remote-backend-tramp-rpc--retired-shims)
+                      (should-not (advice-member-p advice symbol)))
+                    (should remote-backend-tramp-rpc--connection-shape)
+                    (should (integerp remote-backend-tramp-rpc--probe-slot))
+                    (pcase-dolist (`(,group ,symbol ,_how ,advice . ,_requires)
+                                   remote-backend-tramp-rpc--shims)
+                      (if (and (= major 32) (eq group 'in-place-write-metadata))
+                          (should-not (advice-member-p advice symbol))
+                        (should (advice-member-p advice symbol))))))))
           (dolist (shim remote-backend-tramp-rpc--shims)
             (advice-remove (nth 1 shim) (nth 3 shim))))))))
 

@@ -63,7 +63,7 @@
   "Last popup portal height ratio recorded from a visible window.")
 
 (defvar +portal-popup--displaying nil
-  "Dynamically non-nil while a popup window is being shown and selected.")
+  "Dynamically non-nil while showing or hiding a popup window.")
 
 (defvar-local +portal-popup-fixed nil
   "Whether this popup portal buffer should stay visible after focus changes.")
@@ -865,7 +865,9 @@ Signal a user error when outside a project."
   (interactive)
   (when-let* ((window (+portal-popup--window)))
     (let ((origin (window-parameter window '+portal-popup-origin-window))
-          (foreground (eq window (selected-window))))
+          (foreground (eq window (selected-window)))
+          ;; Emacs can report a selection change before deletion completes.
+          (+portal-popup--displaying t))
       (+portal-popup--record-window-height window)
       (delete-window window)
       (when (and foreground (window-live-p origin)

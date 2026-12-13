@@ -3,7 +3,7 @@ EMACS ?= emacs
 export LSP_USE_PLISTS := 1
 # Pinned, prebuilt emacs-plus cask asset for Apple Silicon macOS 26+.
 include config/emacs-binary.mk
-EMACS_BINARY_URL = https://github.com/d12frosted/homebrew-emacs-plus/releases/download/cask-stable-$(EMACS_BINARY_BUILD)/emacs-plus-$(EMACS_BINARY_VERSION)-arm64-26.zip
+EMACS_BINARY_URL = https://github.com/d12frosted/homebrew-emacs-plus/releases/download/cask-$(EMACS_BINARY_CHANNEL)-$(EMACS_BINARY_BUILD)/emacs-plus-$(EMACS_BINARY_VERSION)-arm64-26.zip
 # libgccjit links subr trampolines against libemutls_w, which lives in gcc's
 # versioned target directory.  Emacs.app records that directory at build time
 # and the CLI wrapper does not pass it on, so a gcc upgrade leaves every test
@@ -166,7 +166,7 @@ emacs-binary-install:
 	EMACS_BINARY_VERSION='$(EMACS_BINARY_VERSION)' EMACS_BINARY_SHA256='$(EMACS_BINARY_SHA256)' EMACS_BINARY_URL='$(EMACS_BINARY_URL)' EMACS_BINARY_ARCHIVE='$(EMACS_BINARY_ARCHIVE)' scripts/install-emacs-binary
 
 emacs-binary-update:
-	scripts/install-emacs-binary --update
+	EMACS_BINARY_CHANNEL='$(EMACS_BINARY_CHANNEL)' scripts/install-emacs-binary --update
 
 emacs-binary-verify:
 	EMACS_BINARY_VERSION='$(EMACS_BINARY_VERSION)' scripts/install-emacs-binary --verify

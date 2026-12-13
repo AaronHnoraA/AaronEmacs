@@ -33,17 +33,24 @@ if [[ "$mode" == "--verify" ]]; then
 fi
 
 if [[ "$mode" == "--update" ]]; then
-  cask="$(curl -fsSL --retry 3 https://raw.githubusercontent.com/d12frosted/homebrew-emacs-plus/master/Casks/emacs-plus-app.rb)"
+  channel="${EMACS_BINARY_CHANNEL:?EMACS_BINARY_CHANNEL is required}"
+  case "$channel" in
+    stable) cask_name=emacs-plus-app ;;
+    master) cask_name=emacs-plus-app@master ;;
+    *) echo "Unsupported Emacs+ binary channel: $channel" >&2; exit 2 ;;
+  esac
+  cask="$(curl -fsSL --retry 3 "https://raw.githubusercontent.com/d12frosted/homebrew-emacs-plus/master/Casks/$cask_name.rb")"
   release="$(printf '%s\n' "$cask" | sed -n 's/^  version "\([^"]*\)".*/\1/p' | head -n 1)"
   checksum="$(printf '%s\n' "$cask" | sed -n 's/^    sha256 "\([0-9a-f]*\)".*/\1/p' | head -n 1)"
-  [[ "$release" =~ ^[0-9]+\.[0-9]+-[0-9]+$ && "$checksum" =~ ^[0-9a-f]{64}$ ]] || {
+  [[ "$release" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?-[0-9]+$ && "$checksum" =~ ^[0-9a-f]{64}$ ]] || {
     echo "Cannot parse the official macOS 26 cask version/checksum" >&2
     exit 1
   }
   build="${release##*-}"
   version="${release%-*}"
-  url="https://github.com/d12frosted/homebrew-emacs-plus/releases/download/cask-stable-$build/emacs-plus-$version-arm64-26.zip"
+  url="https://github.com/d12frosted/homebrew-emacs-plus/releases/download/cask-$channel-$build/emacs-plus-$version-arm64-26.zip"
   if [[ -f "$repo_dir/config/emacs-binary.mk" ]] &&
+     grep -Fqx "EMACS_BINARY_CHANNEL := $channel" "$repo_dir/config/emacs-binary.mk" &&
      grep -Fqx "EMACS_BINARY_VERSION := $version" "$repo_dir/config/emacs-binary.mk" &&
      grep -Fqx "EMACS_BINARY_BUILD := $build" "$repo_dir/config/emacs-binary.mk" &&
      grep -Fqx "EMACS_BINARY_SHA256 := $checksum" "$repo_dir/config/emacs-binary.mk" &&
@@ -71,10 +78,17 @@ if pgrep -x Emacs >/dev/null 2>&1; then
 fi
 
 cache_dir="${EMACS_BINARY_CACHE_DIR:-$HOME/Library/Caches/aaron-emacs}"
-mkdir -p "$cache_dir"
-archive="${EMACS_BINARY_ARCHIVE:-$cache_dir/$(basename "$url")}" 
+archive="${EMACS_BINARY_ARCHIVE:-$cache_dir/$checksum/$(basename "$url")}"
 if [[ ! -f "$archive" ]]; then
-  curl -fL --retry 3 --output "$archive" "$url"
+  mkdir -p "$(dirname "$archive")"
+  download="$(mktemp "$archive.part.XXXXXX")"
+  if ! curl -fL --retry 3 --output "$download" "$url" ||
+     [[ "$(shasum -a 256 "$download" | cut -d' ' -f1)" != "$checksum" ]]; then
+    rm -f "$download"
+    echo "Download or SHA256 verification failed for $url" >&2
+    exit 1
+  fi
+  mv "$download" "$archive"
 fi
 if [[ "$(shasum -a 256 "$archive" | cut -d' ' -f1)" != "$checksum" ]]; then
   echo "SHA256 mismatch for $archive" >&2
@@ -143,8 +157,9 @@ if [[ "$mode" == "--update" ]]; then
   lock="$repo_dir/config/emacs-binary.mk"
   temp_lock="$(mktemp "$lock.XXXXXX")"
   cat > "$temp_lock" <<EOF
-# Prebuilt emacs-plus-app asset for Apple Silicon macOS 26+.
+# Prebuilt Emacs+ asset for Apple Silicon macOS 26+.
 # \`make emacs-binary-update\` refreshes these values from the upstream cask.
+EMACS_BINARY_CHANNEL := $channel
 EMACS_BINARY_VERSION := $version
 EMACS_BINARY_BUILD := $build
 EMACS_BINARY_SHA256 := $checksum
