@@ -819,8 +819,9 @@
               (setq-local +portal-popup-workspace-id "local-work"
                           +agent-acp-session-agent "claude"
                           agent-shell--state
-                          '((:agent-config . ((:identifier . claude)))
-                            (:session . ((:id . "current"))))))
+                          (agent-shell--make-state :buffer source
+                                                   :agent-config '((:identifier . claude))))
+              (setf (map-elt (map-elt agent-shell--state :session) :id) "current"))
             (+portal-popup-display-buffer source)
             (cl-letf (((symbol-function '+agent-history--live-buffer) (lambda (_) nil))
                       ((symbol-function '+agent-history--directory) (lambda (_ fallback) fallback))
@@ -841,7 +842,7 @@
               (+agent-history-open '(:agent "claude" :id "saved-native-id") "claude" source))
             (should (equal resumed-id "saved-native-id"))
             (should-not (buffer-live-p source))
-            (should (eq (window-buffer (+portal-popup--window)) target))
+            (should (eq (+agent-view-session (window-buffer (+portal-popup--window))) target))
             (should (equal (+portal-popup--live-buffers) (list target)))
             (should (equal (buffer-local-value '+portal-popup-workspace-id target)
                            "local-work")))
@@ -883,7 +884,7 @@
               (+agent-history-open '(:agent "codex" :id "saved-native-id") "codex" source))
             (should (equal (plist-get started :session-id) "saved-native-id"))
             (should (eq (buffer-local-value '+agent-acp-session-origin target) 'manual))
-            (should (eq (window-buffer window) target))
+            (should (eq (+agent-view-session (window-buffer window)) target))
             (should-not (buffer-live-p source))
             (should-not (buffer-local-value '+agent-acp-display-buffer-function target)))
         (dolist (buffer (list source target))
@@ -1000,7 +1001,7 @@
             (setq major-mode 'agent-shell-mode)
             (setq-local header-line-format "Native agent header")
             (+portal-popup-apply-ui agent)
-            (should (equal tab-line-format '(:eval (+agent-acp--tab-line))))
+            (should tab-line-exclude)
             (should (equal header-line-format "Native agent header"))))
       (kill-buffer terminal)
       (kill-buffer agent))))
@@ -1021,14 +1022,14 @@
                             (set-window-buffer work-window buffer))))
             (set-window-buffer work-window agent)
             (+portal-popup/move-buffer-in)
-            (should (eq (window-buffer (+portal-popup--window)) agent))
+            (should (eq (+agent-view-session (window-buffer (+portal-popup--window))) agent))
             (with-current-buffer agent
               (should (eq +agent-acp-display-buffer-function
                           #'+portal-popup-display-buffer))
               (should (eq +portal-popup-kind 'ai-codex))
               (should (equal header-line-format "Native agent header")))
             (+portal-popup/move-buffer-out)
-            (should (eq (window-buffer work-window) agent))
+            (should (eq (+agent-view-session (window-buffer work-window)) agent))
             (with-current-buffer agent
               (should-not +portal-popup-instance-p)
               (should-not +portal-popup-agent-keys-mode)
@@ -1316,7 +1317,7 @@
                       ((symbol-function '+agent-acp-tabs-mode) #'ignore))
               (+portal-popup/agent 'claude))
             (should (equal started "/fs:box:/work/project/"))
-            (should (eq (window-buffer (+portal-popup--window)) agent)))
+            (should (eq (+agent-view-session (window-buffer (+portal-popup--window))) agent)))
         (+portal/hide-popup)
         (mapc (lambda (buffer) (when (buffer-live-p buffer) (kill-buffer buffer)))
               (list work term agent))))))
@@ -1467,7 +1468,7 @@ machine's HOME, because agent-shell's caches expand `~' there."
               (should (equal (plist-get started :config) '(codex)))
               (should-not (plist-get started :focus))
               (should (eq (+portal-popup--window) window))
-              (should (eq (window-buffer window) agent))
+              (should (eq (+agent-view-session (window-buffer window)) agent))
               (with-current-buffer agent
                 (should (eq major-mode 'agent-shell-mode))
                 (should +portal-popup-instance-p)
@@ -1483,12 +1484,12 @@ machine's HOME, because agent-shell's caches expand `~' there."
               (+portal-popup/cycle nil)
               (should (eq (window-buffer window) term))
               (+portal-popup/cycle nil)
-              (should (eq (window-buffer window) agent))
+              (should (eq (+agent-view-session (window-buffer window)) agent))
               (+portal-popup/toggle)
               (should-not (+portal-popup--window))
               (should (buffer-live-p agent))
               (+portal-popup/toggle)
-              (should (eq (window-buffer (+portal-popup--window)) agent))
+              (should (eq (+agent-view-session (window-buffer (+portal-popup--window))) agent))
               (+agent-acp-hide agent)
               (should-not (+portal-popup--window))
               (should (numberp +portal-popup-last-height))
@@ -1515,6 +1516,9 @@ machine's HOME, because agent-shell's caches expand `~' there."
           started adopted)
       (unwind-protect
           (progn
+            (with-current-buffer agent-buffer
+              (setq major-mode 'agent-shell-mode)
+              (setq-local agent-shell--state (agent-shell--make-state :buffer agent-buffer)))
             (set-window-buffer (selected-window) source)
             (let ((window (selected-window)))
               (cl-letf (((symbol-function '+agent-shell-launch-context)
@@ -1528,7 +1532,7 @@ machine's HOME, because agent-shell's caches expand `~' there."
                            (setq adopted args) buffer)))
                 (should (eq (+agent-shell/here 'codex) agent-buffer))
                 (should (eq (selected-window) window))
-                (should (eq (window-buffer window) agent-buffer))
+                (should (eq (+agent-view-session (window-buffer window)) agent-buffer))
                 (should (equal (plist-get started :directory)
                                "/tmp/project/code/"))
                 (should (eq (plist-get started :origin) 'manual))

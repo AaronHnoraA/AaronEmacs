@@ -211,7 +211,7 @@
               (should prompted)
               (should (buffer-live-p agent))
               (should (process-live-p process))
-              (should (eq (current-buffer) agent))
+              (should (eq (+agent-view-session (current-buffer)) agent))
               (when (eq work 'draft) (should (equal (buffer-string) "unsent draft"))))
           (when (process-live-p process) (delete-process process))
           (when (buffer-live-p agent)

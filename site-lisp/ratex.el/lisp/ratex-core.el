@@ -92,9 +92,9 @@ clearly far away from any math block."
 (defcustom ratex-edit-preview nil
   "Preview style used while editing formulas.
 
-Set to nil to disable edit previews, or `posframe' to show a floating preview."
+Set to nil to disable edit previews, or `posframe' to use an ETAF floating preview."
   :type '(choice (const :tag "Disable" nil)
-                 (const :tag "Posframe" posframe)))
+                 (const :tag "ETAF floating preview" posframe)))
 
 (defcustom ratex-inline-preview t
   "Whether RaTeX should keep rendered inline overlays in the buffer.

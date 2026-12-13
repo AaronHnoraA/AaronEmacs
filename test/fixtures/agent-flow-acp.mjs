@@ -117,6 +117,13 @@ createInterface({input:process.stdin}).on('line', line => {
         }
         if(prompt==='crash-later'){text(sid,'Working; the process will exit.\n');setTimeout(()=>process.exit(24),150);break;}
         if(prompt==='titled'){sessions[sid].title='Fixture title';persist();update(sid,{sessionUpdate:'session_info_update',title:'Fixture title'});text(sid,'Titled.\n');finish(sid);break;}
+        if(prompt==='rich-output'){
+          update(sid,{sessionUpdate:'plan',entries:[{content:'Inspect fixture',status:'in_progress',priority:'high'}]});
+          update(sid,{sessionUpdate:'agent_thought_chunk',content:{type:'text',text:'Fixture reasoning.\n'}});
+          update(sid,{sessionUpdate:'plan',entries:[{content:'Inspect fixture',status:'completed',priority:'high'}]});
+          text(sid,'# Complete\n\n**Verified** with `fixture.el:1`.\n\n![Fixture image](fixture.svg)\n');
+          finish(sid);break;
+        }
         if(prompt==='edit'){
           update(sid,{sessionUpdate:'tool_call',toolCallId:'edit-fixture',title:'Edit changed.txt',kind:'edit',status:'in_progress',locations:[{path:`${sessions[sid].cwd}/changed.txt`}],content:[{type:"diff",path:`${sessions[sid].cwd}/changed.txt`,oldText:'one\n',newText:'one\ntwo\n'}]});
           update(sid,{sessionUpdate:'tool_call_update',toolCallId:'edit-fixture',status:'completed'});

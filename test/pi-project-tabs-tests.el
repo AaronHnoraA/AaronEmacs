@@ -64,14 +64,9 @@
       (should (= 2 (length (+agent-pool-sessions root nil 'pi))))
       (should (= 2 (length (+agent-manager--sessions all 'all nil "")))))
     (with-current-buffer worker
-      (should (equal (+agent-acp--project-buffers root) (list worker engine)))
-      (let ((tabs (+agent-acp--tab-line)))
-        (should (string-match-p "Agents" tabs))
-        (should-not (string-match-p "pi/emacs" tabs))))
+      (should (equal (+agent-acp--project-buffers root) (list worker engine))))
     (with-current-buffer child
-      (should (equal (+agent-acp--project-buffers root) (list child)))
-      (should (string-prefix-p " Pi " (+agent-acp--tab-line)))
-      (should-not (string-match-p "manual/" (+agent-acp--tab-line))))
+      (should (equal (+agent-acp--project-buffers root) (list child))))
     (with-current-buffer main
       (should (equal (+agent-acp--project-buffers root) (list main))))))
 

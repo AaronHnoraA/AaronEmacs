@@ -10,7 +10,7 @@
   `site-lisp/ratex.el/`,通过 JSONL over stdio 与一个本地二进制通信。
   选它而不是 node + MathJax 的方案,关键理由是 Noema 网页端 vendored 的也是
   KaTeX —— 同一套语义意味着 buffer 里看到的和发布出去的一致。
-- 预览形态是**光标上方的 posframe 弹窗**,不是 inline overlay。
+- 编辑预览使用 **ETAF Posframe**，优先放在公式上方。浮窗保持编辑焦点，退出公式后释放。
   `ratex-inline-preview` 保持 `nil`;不要为了"更像 Org 预览"去打开它。
 - 在 TeX 系列 major mode 生效。`.noema` 专用 JuText hook 已移除；
   普通 notebook 的语言 major mode 与数学预览保持各自的配置。

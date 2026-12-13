@@ -13,20 +13,6 @@
     (should agent-shell-show-welcome-message)
     (should (eq agent-shell-header-style 'graphical))))
 
-(ert-deftest +agent-chat-header-renders-session-without-editing-the-buffer ()
-  (require 'tools/agent/chat-ui)
-  (with-temp-buffer
-    (insert "保留原生草稿")
-    (let* ((end (point))
-           (header (+agent-chat--render-header
-                    '(:agent "Codex" :workspace "project" :status "Ready")
-                    80)))
-      (should (string-match-p "Codex" header))
-      (should (string-match-p "project" header))
-      (should (string-match-p "Ready" header))
-      (should (equal (buffer-string) "保留原生草稿"))
-      (should (= end (point))))))
-
 (ert-deftest +agent-render-hidden-turns-keep-their-original-namespaces ()
   (with-temp-buffer
     (setq-local +agent-render-policy 'never)

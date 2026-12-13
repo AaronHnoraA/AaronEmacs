@@ -113,6 +113,9 @@ ETAF 系列通过 ETAF 官方包归档安装，EGFX 通过 Emacs GFX 包归档�
   `+performance-hidden-monitor-stops-both-refresh-timers`、
   `aaron-ui-activity-long-page-scrolls-inside-viewport`。
 
+- RaTeX 的公式编辑预览使用 ETAF Posframe 的被动子窗口。预览锚定公式起点，
+  保持当前编辑焦点，并随公式离开而释放 Runtime 和浮窗。原有预览设置接受 `posframe`。
+
 - **C12** 浮窗可通过公共 `aaron-ui-float-preview-buffer` 在原内容旁显示已有 buffer，
   使用 `aaron-ui-float-clear-preview` 撤下临时窗口。预览不复制 buffer，不改变显示
   owner；隐藏、关闭时先释放预览窗口。ETAF resize 按自己的内容窗口重新布局，

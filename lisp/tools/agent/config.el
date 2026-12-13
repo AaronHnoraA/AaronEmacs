@@ -932,6 +932,7 @@ it (C65)."
         (+agent-acp-adopt buffer :agent agent :origin 'manual
                           :root noema-root))
       (+agent-view-embed buffer window)
+      (+agent-gpu-chat-focus 'composer)
       buffer)))
 
 ;; H-t (Option-T) is to agents what Cmd-T (`terminal-switcher') is to terminals
@@ -995,7 +996,7 @@ as they do from ordinary recall."
          (sessions (seq-remove (lambda (session)
                                  (or (plist-get session :background)
                                      (not (buffer-live-p (plist-get session :buffer)))
-                                     (get-buffer-window (plist-get session :buffer) 'visible)))
+                                     (+agent-view-visible-p (plist-get session :buffer) t)))
                                (+agent-pool-sessions)))
          (sessions (sort sessions
                          (lambda (a b)
@@ -1036,9 +1037,9 @@ collaborators, which are reached where they are shown."
     (cond
      ((eq choice 'history)
       (call-interactively #'+agent/history))
-     ((and (bufferp choice) (get-buffer-window choice 'visible))
+     ((and (bufferp choice) (+agent-view-visible-p choice t))
       ;; A document's collaborator already on screen: go to it (C65).
-      (select-window (get-buffer-window choice 'visible))
+      (select-window (+agent-view-visible-p choice t))
       (+agent-acp-touch choice)
       (+agent-acp-clear-attention choice)
       choice)

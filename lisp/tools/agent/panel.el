@@ -405,8 +405,9 @@
 (defun +agent-panel--open-window (buffer)
   "Show the panel's side window with BUFFER and return it."
   (or (when-let* ((window (+agent-panel--window)))
-        (set-window-dedicated-p window nil)
-        (set-window-buffer window buffer)
+        (unless (eq (+agent-view-session (window-buffer window)) buffer)
+          (set-window-dedicated-p window nil)
+          (set-window-buffer window buffer))
         window)
       (display-buffer-in-side-window
        buffer `((side . right) (slot . 0) (window-width . ,+agent-panel-width)
@@ -550,8 +551,9 @@ This is a project Pi's `+agent-acp-display-buffer-function': it lives in the
 panel and never in the ordinary agent views."
   (+agent-panel--adopt-pi buffer)
   (setq +agent-panel--tab 'pi)
-  (+agent-panel--put buffer)
-  (with-current-buffer buffer (goto-char (point-max)))
+  (let ((window (+agent-panel--put buffer)))
+    (+agent-view-present buffer window)
+    (with-current-buffer (window-buffer window) (+agent-panel-pi-mode 1)))
   (force-mode-line-update t)
   buffer)
 

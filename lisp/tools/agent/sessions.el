@@ -20,7 +20,7 @@
 With prefix CHOOSE select a pool member.  An empty pool never starts an
 agent until the user explicitly chooses creation."
   (interactive "P")
-  (if (and (not choose) (+agent-acp-agent-buffer-p (current-buffer)))
+  (if (and (not choose) (+agent-view--agent-window-p (selected-window)))
       (+agent-acp-hide)
     (let* ((root (or +agent-acp-session-root (+agent-acp-project-root)))
            (sessions (sort (+agent-pool-sessions root)
@@ -249,7 +249,7 @@ question lands on its native control; nothing is decided for you."
                      (completing-read "Changed file: " choices nil t)))
            (file (with-current-buffer buffer
                    (agent-shell--resolve-path (cdr (assoc choice choices))))))
-      (if (+agent-acp-agent-buffer-p (window-buffer (selected-window)))
+      (if (+agent-view--agent-window-p (selected-window))
           (find-file-other-window file)
         (find-file file)))))
 

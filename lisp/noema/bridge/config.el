@@ -26,6 +26,8 @@
 (require 'aaron-open)
 
 (declare-function +background-make-frame "config/background/config" (&optional parameters))
+(declare-function +agent-view-visible-p "tools/agent/views" (buffer &optional visible-only))
+(declare-function +agent-view-present "tools/agent/views" (buffer window))
 (declare-function +xwidget/open-url "app/browser/config" (url &rest args))
 (declare-function +noema--apple-gateway "noema/bridge/agenda-apple" (body client))
 (declare-function +noema--apple-start "noema/bridge/agenda-apple" ())
@@ -1825,7 +1827,7 @@ This is a memory-only check; it never opens an inactive project or reads disk."
 
 (defun +noema--latex-intervention-display (buffer &optional title)
   "Show export agent BUFFER in its own frame, outside Agent Workspace tabs."
-  (let ((window (get-buffer-window buffer t)))
+  (let ((window (+agent-view-visible-p buffer)))
     (unless (window-live-p window)
       (setq window
             (if (display-graphic-p)
@@ -1837,7 +1839,7 @@ This is a memory-only check; it never opens an inactive project or reads disk."
               (display-buffer-pop-up-window buffer '((window-height . 0.4))))))
     (unless (window-live-p window)
       (user-error "Unable to open a separate LaTeX intervention window"))
-    (set-window-buffer window buffer)
+    (+agent-view-present buffer window)
     (select-frame-set-input-focus (window-frame window))
     (select-window window)
     window))

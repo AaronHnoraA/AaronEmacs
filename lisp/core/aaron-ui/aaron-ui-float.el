@@ -217,6 +217,11 @@
     (setf (aaron-ui-float--panel-preview-window panel) nil)
     (aaron-ui-float--refit panel)))
 
+(defun aaron-ui-float-preview-window (panel)
+  "Return PANEL's preview window when it is live."
+  (let ((window (aaron-ui-float--panel-preview-window panel)))
+    (and (window-live-p window) window)))
+
 (cl-defun aaron-ui-float-preview-buffer (panel buffer &key (sidebar-width 42) on-hide)
   "Show existing BUFFER beside PANEL's content without selecting it.
 SIDEBAR-WIDTH is the content width in columns.  ON-HIDE, when supplied,

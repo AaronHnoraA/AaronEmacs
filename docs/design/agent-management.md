@@ -671,8 +671,8 @@ shell-maker 的目标名，不更换 buffer、进程或原生 session ID。
 | 管家调用公共会话的语义接口 | `lisp/tools/agent/api.el` |
 | 有界任务回执、完成通知与后台派工命令 | `lisp/tools/agent/{requests,delegate}.el` |
 | 常规视图放置、来源返回、frame 边界与物理替换 | `lisp/tools/agent/views.el` |
-| 原生聊天配色、输入提示和可编辑行首 | `lisp/tools/agent/appearance.el` |
-| 聊天会话标题栏、输入与队列面板 | `lisp/tools/agent/chat-ui.el` |
+| 聊天配色、提交语义和提示开关 | `lisp/tools/agent/appearance.el` |
+| ETAF 会话正文、历史、工具、审批、问答和输入 | `lisp/tools/agent/gpu-chat.el` |
 | 管理页面的指标、上下文进度和原生表格样式 | `lisp/tools/agent/ui.el` |
 | 会话列表、Inbox、可取消预览与通用操作 | `lisp/tools/agent/sessions.el` |
 | ETAF Agent Manager、分组筛选和 UI 生命周期 | `lisp/tools/agent/manager.el` |
@@ -699,19 +699,12 @@ list/load/resume/fork/steer 能力。Noema 通过显式钩子补充业务 ID、
 
 ## Agent Shell 聊天 UI 重写
 
-普通会话的标题栏、输入提示和队列摘要由本地 ETAF View 渲染。新会话直接
-进入原生可编辑输入区，连接状态显示在标题栏。模型、模式和斜杠命令仍由
-已有选择器和补全提供，连接错误继续显示在会话正文。会话状态和可见窗口
-尺寸变化后才重新生成显示文本。
-每个 buffer 只缓存当前标题栏和输入面板，缓存保留显示属性，释放 Ebox
-布局树。消息正文、Markdown 和原生工具控件继续使用 Agent Shell 渲染器。
-
-在会话内运行 `M-x +agent-gpu-chat-open` 可以体验 ETAF 聊天，图形端默认用
-EGFX。正文使用 ETAF Doc，工具行可展开，审批与问答复用 Agent Shell 的回调。
-编辑缓冲区同步原生草稿，发送和排队沿用 `Cmd-RET` 与 `Cmd-S-RET`，
-文件引用在会话目录中解析。预览关闭时释放订阅和发布计时器。
-输入区的 Transcript 会打开完整会话。完成下方的原生交互、历史、多窗口
-和 Remote 验收后，再把普通会话入口切到新 View。
+`agent-shell`、项目 Agent dock、Portal、管理器预览和协作面板的 Pi 都打开同一套
+ETAF 聊天界面。macOS 图形窗口默认使用 EGFX Metal，终端使用 ETAF 的文本渲染。
+标题栏可切换同项目会话，显示连接、模型和模式。消息正文用 ETAF Doc，工具结果
+与差异展开后按页浏览，审批和问答用 ETAF 交互组件，文件链接按会话的工作目录
+和 Remote 路由解析。History 在当前视图分页读取会话记录，`/` 查找文字，`C-c C-e`
+回输入。重新连接后会话恢复事件会重建最近一页。
 
 保留 Agent Shell 现有命令、变量、hooks、会话 buffer 和共享 Agent API。
 创建、恢复、队列、审批、问答、工具、日志、模型选择和 Remote 操作仍走
@@ -730,14 +723,13 @@ Agent Shell 与现有 ACP 层。外层 ETAF 负责消息、工具状态、导航
   本地渲染层已有按可见性延后发布和按 buffer 计量的待渲染上限，
   由 `+agent-render-policy` 和 `+agent-render-cache-max-bytes` 控制。
   [Markdown 渲染器](../../site-lisp/agent-shell/agent-shell-markdown.el) · [会话事件与刷新](../../site-lisp/agent-shell/agent-shell.el) · [本地延后发布](../../lisp/tools/agent/render.el)
-- 解析使用 ETAF Doc，参考 `etaf-md` 的变化区间合并、边界扩展和块身份复用。
-  流式输入只重解析仍可变化的尾部。表格、列表、代码围栏、链接引用和脚注
-  按依赖范围扩展失效区，不确定时回退到整条消息。收尾后的块树、链接
-  和代码原文须与对完整消息一次解析的结果等价。
+- 流式合并发布间隔为 40 ms。固定前缀保留为独立显示块，流式尾部约 4 Ki 字符，
+  回合或消息收尾用 ETAF Doc 一次解析完整正文，确保跨段落的引用、围栏和表格
+  读法一致。`etaf-md` 的 Markdown 块边界和依赖范围可继续用来改进流式格式化。
   [ETAF Markdown 架构](https://github.com/emacs-taf/etaf-md/blob/d804e772d793044c9fbfabe67532d6b488d2eb4a/docs/architecture.md) · [源码对照](../works/markdown-detail/etaf-md.md)
 - 以窗口可见范围限制布局和发布成本。缩放、主题变化和宽度变化只失效依赖
   这些参数的布局。不同窗口各自保存滚动位置，跟随输出只影响原先跟随的窗口。
-  工具输出按需打开现有可搜索 buffer，流回调不发起同步网络或文件 I/O。
+  工具结果在原会话中展开，长结果每次展示一页，图片由用户主动加载。
 
 ### 内存与退出
 
@@ -750,8 +742,9 @@ Agent Shell 与现有 ACP 层。外层 ETAF 负责消息、工具状态、导航
   仍有效后再发布。保留原入口对结束会话和关闭视图的语义。
   [Agent Shell 会话清理](../../site-lisp/agent-shell/agent-shell.el) · [Viewport 退出](../../site-lisp/agent-shell/agent-shell-viewport.el)
 
-当前的预览合并同一段流式文本，在一段结束时用 ETAF Doc 解析。预览只保留最近
-96 条呈现记录，完整对话与回收仍由现有 Agent Shell 会话负责。
+实时视图保留最近 96 条呈现记录，历史每页约 24,000 个字符。多个显示窗口各自挂载
+一个 Runtime，共用同一草稿、工具和审批状态。最后一个视图退出时退订 ACP 事件，
+取消流式计时器，执行会话和完整记录仍由 Agent Shell 所有。
 
 ### 验收
 

@@ -765,20 +765,10 @@ New views store their return point on the window through tools/agent/views.")
   (define-key +agent-acp-tabs-mode-map (kbd key) nil t))
 
 (define-minor-mode +agent-acp-tabs-mode
-  "Show this agent-shell buffer as one tab of its project Agent window.
-
-The buffer remains the real, interactive agent-shell session.  Its tab line
-lists every live session of the same project; choosing a tab shows that
-session's own buffer in the Agent window instead of copying a transcript.
-Right-click a tab for its actions;
-`?' outside the input opens every action.
+  "Keep native Agent Shell command bindings for execution buffers.
 
 \\{+agent-acp-tabs-mode-map}"
-  :lighter nil
-  :keymap +agent-acp-tabs-mode-map
-  (if +agent-acp-tabs-mode
-      (setq-local tab-line-format '(:eval (+agent-acp--tab-line)))
-    (kill-local-variable 'tab-line-format)))
+  :lighter nil :keymap +agent-acp-tabs-mode-map)
 
 (with-eval-after-load 'evil
   ;; Normal state owns `?' for search; in an Agent window it is help.
@@ -909,74 +899,8 @@ Pi's managed roles are independent of the provider used by ordinary agents."
         ('worktree '(:key worktree :label "Worktrees"))
         (_ '(:key interactive :label "Interactive")))))
 
-(defun +agent-acp--tab-line ()
-  "Return the session tab line of the current agent buffer's project."
-  (let ((current (current-buffer))
-        (manager-map (make-sparse-keymap)))
-    (define-key manager-map [tab-line mouse-1]
-                (lambda (event) (interactive "e")
-                  (select-window (posn-window (event-start event)))
-                  (call-interactively #'+agent-acp-session-manager)))
-    (concat
-     (propertize (if (eq (+agent-session-kind current) 'pi) " Pi  " " Agents  ") 'face 'tab-line-tab-inactive
-                 'keymap manager-map 'mouse-face 'tab-line-highlight
-                 'help-echo (if (eq (+agent-session-kind current) 'pi)
-                                "Pi Sessions · C-c C-l" "Agent Manager · H-A / C-c C-l"))
-     (mapconcat
-     (lambda (buffer)
-       (let ((selected (eq buffer current))
-             (map (make-sparse-keymap)))
-         (define-key map [tab-line mouse-1]
-                     (lambda (event)
-                       (interactive "e")
-                       (select-window (posn-window (event-start event)))
-                       (+agent-acp-show-buffer buffer)))
-         ;; tab-line binds the press globally to its own tab menu, so the
-         ;; session menu must own the press and swallow the release.
-         (define-key map [tab-line down-mouse-3]
-                     (lambda (event)
-                       (interactive "e")
-                       (select-window (posn-window (event-start event)))
-                       (+agent-acp-show-buffer buffer)
-                       (call-interactively #'+agent-session-menu)))
-         (define-key map [tab-line mouse-3] #'ignore)
-         (propertize (concat (if (+agent-acp-busy-p buffer) " ● " "  ")
-                             (or (buffer-local-value '+agent-acp-session-name buffer)
-                                 (+agent-acp--tab-label buffer))
-                             (let ((queued (+agent-acp-pending-prompt-count buffer)))
-                               (if (> queued 0) (format " +%d" queued) ""))
-                             " ")
-                     'face (if selected 'tab-line-tab-current 'tab-line-tab-inactive)
-                     'mouse-face 'tab-line-highlight
-                     'help-echo (if selected
-                                    "mouse-3: manage this agent session"
-                                  "mouse-1: show this agent session\nmouse-3: manage it")
-                     'keymap map)))
-     (+agent-acp--project-buffers +agent-acp-session-root)
-     " "))))
-
-(defvar +agent-acp--tabs-timer nil)
-
-(defun +agent-acp--refresh-tabs (&rest _)
-  "Redraw Agent window tab lines after a project's session set changed."
-  (unless (timerp +agent-acp--tabs-timer)
-    (setq +agent-acp--tabs-timer
-          (run-at-time 0 nil #'+agent-acp--flush-tabs))))
-
-(defun +agent-acp--flush-tabs ()
-  (setq +agent-acp--tabs-timer nil)
-  (tab-line-force-update t))
-
-(defun +agent-acp--cancel-tabs-h ()
-  (when (timerp +agent-acp--tabs-timer) (cancel-timer +agent-acp--tabs-timer))
-  (setq +agent-acp--tabs-timer nil))
-
-(add-hook 'kill-emacs-hook #'+agent-acp--cancel-tabs-h)
-
 (defun +agent-acp--install-workspace-tabs (buffer)
-  "Make agent BUFFER a tab of its project Agent window.
-The buffer stays out of the global tab-line and tab-bar (D-033) and is still
-the real agent-shell buffer, so it accepts input and interrupts directly."
+  "Register agent BUFFER with its project view and command bindings."
   (+agent-acp--make-buffer-visible buffer)
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
@@ -990,9 +914,7 @@ the real agent-shell buffer, so it accepts input and interrupts directly."
       (remove-hook 'after-change-functions '+agent-acp--workspace-source-changed t)
       (remove-hook 'kill-buffer-hook '+agent-acp--workspace-source-killed t)
       (unless +agent-acp-tabs-mode
-        (+agent-acp-tabs-mode 1))
-      (add-hook 'kill-buffer-hook #'+agent-acp--refresh-tabs nil t))
-    (+agent-acp--refresh-tabs)))
+        (+agent-acp-tabs-mode 1)))))
 
 (defun +agent-acp-switch-session ()
   "Show another live agent session of this project in the Agent window."
@@ -1003,9 +925,9 @@ the real agent-shell buffer, so it accepts input and interrupts directly."
 (defun +agent-acp-next-session (&optional count)
   "Show the COUNTth next session tab of this project in the Agent window."
   (interactive "p")
-  (let* ((buffer (+agent-view-session (current-buffer)))
+  (let* ((buffer (+agent-acp-command-buffer))
          (root (buffer-local-value '+agent-acp-session-root buffer))
-         (buffers (+agent-acp--project-buffers root))
+         (buffers (with-current-buffer buffer (+agent-acp--project-buffers root)))
          (index (seq-position buffers buffer)))
     (unless buffers
       (user-error "No live agent session in this project"))
@@ -1029,9 +951,8 @@ the real agent-shell buffer, so it accepts input and interrupts directly."
 (defun +agent-acp--default-buffer ()
   "Return the agent buffer a command should act on from the current context."
   (or (and (+agent-acp-agent-buffer-p (current-buffer)) (current-buffer))
-      (when-let* ((window (+agent-acp--workspace-window))
-                  ((+agent-acp-agent-buffer-p (window-buffer window))))
-        (window-buffer window))
+      (when-let* ((window (+agent-acp--workspace-window)))
+        (+agent-view-session (window-buffer window)))
       (let ((directory (expand-file-name default-directory)))
         (seq-find (lambda (buffer)
                     (and (+agent-acp-agent-buffer-p buffer)
@@ -1044,6 +965,8 @@ the real agent-shell buffer, so it accepts input and interrupts directly."
   (let ((candidate (or (and buffer (+agent-view-session buffer))
                        (and +agent-view-session-buffer
                             (+agent-view-session (current-buffer)))
+                       (and (not (+agent-acp-agent-buffer-p (current-buffer)))
+                            (buffer-local-value '+agent-view-session-buffer (window-buffer)))
                        (+agent-acp--default-buffer))))
     (unless (+agent-acp-agent-buffer-p candidate)
       (user-error "No agent session here"))
@@ -1567,8 +1490,9 @@ Emacs host uses this to apply shared notification policy outside Noema.")
       ;; A buffer on screen is seen once Emacs has focus again; a mark on it
       ;; would never be cleared by showing it.
       (unless (seq-some (lambda (window)
-                          (not (window-parameter window 'aaron-ui-preview)))
-                        (get-buffer-window-list buffer nil 'visible))
+                          (and (eq (frame-visible-p (window-frame window)) t)
+                               (not (window-parameter window 'aaron-ui-preview))))
+                        (+agent-view-windows buffer))
         (with-current-buffer buffer
           (setq-local +agent-acp-attention reason)
           (+agent-acp--changed)))
@@ -1925,7 +1849,7 @@ started by an origin in
        ;; Queued prompts are the person's intent still waiting to be sent.
        (zerop (+agent-acp-pending-prompt-count buffer))
        (not (+agent-acp--unsent-input-p buffer))
-       (not (get-buffer-window buffer t))))
+       (not (+agent-view-visible-p buffer))))
 
 (defun +agent-acp--unsent-input-p (buffer)
   "Whether BUFFER contains a nonempty draft after its native input prompt."
@@ -2073,7 +1997,7 @@ in another session they would end that one's client instead (C28)."
 ;; Only functions that run solely from kill and mode-change hooks: anything
 ;; also called for another buffer during a kill must not be redirected.
 (dolist (function '(agent-shell--clean-up +agent-shell--forget-session
-                    +agent-input--cleanup-h +agent-acp--clear-deferred-h
+                    +agent-acp--clear-deferred-h
                     +agent-notify--killed-h +agent-acp--settle-prompt-h))
   (advice-add function :around #'+agent-acp--in-killed-buffer-a))
 
@@ -2108,14 +2032,10 @@ The package's own cleanup still owns the physical client and protocol."
       (dolist (function +agent-session-close-functions)
 	(condition-case err (funcall function buffer)
           (error (message "Agent close observer: %s" (error-message-string err)))))
-      (dolist (window (get-buffer-window-list buffer nil t))
+      (dolist (window (+agent-view-windows buffer))
 	(unless (window-parameter window 'aaron-ui-preview)
           (if next
-              (let ((record (window-parameter window '+agent-view)))
-		(set-window-buffer window next)
-		(when record
-                  (set-window-parameter window '+agent-view
-					(plist-put (copy-sequence record) :buffer next))))
+              (+agent-view-present next window)
             ;; Each view restores its own editor; never fall through native
             ;; buffer history to another agent.  Closing from a manager or a
             ;; background frame must not move the person's keyboard focus.
@@ -2256,13 +2176,7 @@ renders.  Return non-nil when a prompt was written now."
       ;; Also repair sessions that completed before this code was loaded.
       ;; The native persistent prompt supports input during generation.
       (unless (+agent-acp-request-active-p buffer) (+agent-acp-restore-prompt buffer)))
-    (when-let* ((window (get-buffer-window buffer (selected-frame))))
-      (select-window window)
-      (goto-char (point-max))
-      (when (and (bound-and-true-p evil-local-mode) (fboundp 'evil-insert-state))
-        (evil-insert-state))
-      (set-window-point window (point))
-      (recenter -3))
+    (+agent-gpu-chat-focus 'composer)
     buffer))
 
 (defun +agent-acp-help ()
@@ -2309,7 +2223,7 @@ context.  Mouse: mouse-1 shows a tab, mouse-3 opens its actions.")))))
   "Return FRAME's one Agent window, if it is live."
   (seq-find (lambda (window)
               (and (window-parameter window 'agent-workspace)
-                   (+agent-acp-agent-buffer-p (window-buffer window))))
+                   (+agent-acp-agent-buffer-p (+agent-view-session (window-buffer window)))))
             (window-list (or frame (selected-frame)) 'nomini)))
 
 (defun +agent-acp--display-workspace-buffer (buffer)
@@ -2336,7 +2250,7 @@ workspace shows a real agent buffer of the same project instead."
           (remove-hook 'kill-buffer-hook '+agent-acp--workspace-killed t))
         (dolist (window (get-buffer-window-list buffer nil t))
           (if agent
-              (set-window-buffer window agent)
+              (+agent-view-present agent window)
             (ignore-errors (delete-window window))))
         (kill-buffer buffer)))))
 
@@ -2410,7 +2324,6 @@ unambiguous; its work, draft and queued prompts retain their own lifetime."
           (unless (string-prefix-p wanted (buffer-name))
             (rename-buffer wanted t)))
         (+agent-acp--sync-shell-buffer-name buffer)))
-    (+agent-acp--refresh-tabs)
     buffer))
 
 (defun +agent-acp-session-buffer (name root &optional context)
@@ -2712,7 +2625,7 @@ command, because upstream returns the buffer before its caller can name it."
                             (not (+agent-acp-busy-p buffer))
                             (zerop (+agent-acp-pending-prompt-count buffer))
                             (not (+agent-acp--unsent-input-p buffer))
-                            (not (get-buffer-window buffer t)))
+                            (not (+agent-view-visible-p buffer)))
                    (+agent-acp-kill buffer)))))))))
 
 (defcustom +agent-acp-warm-buffer-limit 8
@@ -2964,7 +2877,7 @@ replayed.  A failed start retains unsent text in an explicit recovery buffer."
   (let* ((+window-buffer-replacement buffer)
          (+agent-view-replacement-windows
           (seq-remove (lambda (window) (window-parameter window 'aaron-ui-preview))
-                      (get-buffer-window-list buffer nil t)))
+                      (+agent-view-windows buffer)))
          ;; Native kill normally restores a popup by deleting its side window.
          ;; A physical replacement owns that window through the whole swap.
          (kill-buffer-quit-windows nil)
@@ -3248,22 +3161,17 @@ acp.el starts it at the first request, so every session event checks."
   (when (+agent-acp-agent-buffer-p buffer)
     (with-current-buffer buffer (+agent-acp--watch-lifecycle-h))))
 
-(defcustom +agent-gpu-chat-default nil
-  "Open ordinary Agent Shell sessions in the experimental GPU view.
-The command `+agent-gpu-chat-open' always opens the GPU view explicitly."
-  :type 'boolean
-  :group 'agent-shell)
+(autoload '+agent-gpu-chat-focus "tools/agent/gpu-chat")
 
 (defun +agent-acp-show-buffer (buffer)
   "Show agent BUFFER in its project Agent window and hydrate deferred output."
   (unless (+agent-acp-agent-buffer-p buffer)
     (user-error "No live agent buffer"))
   (+agent-acp--install-workspace-tabs buffer)
-  (let ((window (+agent-view-show buffer)))
-    (+agent-acp-touch buffer)
-    (+agent-acp-clear-attention buffer)
-    (+agent-render-flush buffer)
-    (+agent-gpu-chat-show-graphically buffer window))
+  (+agent-render-flush buffer)
+  (+agent-view-show buffer)
+  (+agent-acp-touch buffer)
+  (+agent-acp-clear-attention buffer)
   buffer)
 
 (defun +agent-acp-hide (&optional buffer)
@@ -3272,18 +3180,14 @@ The command `+agent-gpu-chat-open' always opens the GPU view explicitly."
   (+agent-view-hide (+agent-acp-command-buffer buffer)))
 
 (defun +agent-acp-review-request (&optional buffer)
-  "Open BUFFER at its native approval controls or unanswered form."
+  "Open BUFFER at its ETAF approval controls or unanswered form."
   (interactive)
   (let* ((buffer (+agent-acp-command-buffer buffer))
-         (+agent-gpu-chat-default nil)
          (attention (plist-get (+agent-session-snapshot buffer) :attention-kind)))
     (unless (memq attention '(permission input))
       (user-error "This session has no pending approval or question"))
     (+agent-acp-show-buffer buffer)
-    (with-current-buffer buffer
-      (pcase attention
-        ('permission (agent-shell-jump-to-latest-permission-button-row))
-        ('input (agent-shell-elicitation-jump-to-latest-form))))))
+    (+agent-gpu-chat-focus 'requests)))
 
 (defun +agent-acp--display-buffer-a (orig buffer &rest args)
   "Route every interactive agent-shell display through the shared workspace.
@@ -3338,6 +3242,24 @@ different answer has already settled the native ACP request (C15)."
                     (funcall respond option)))))
     copy))
 
+(defun +agent-acp-permission-request (buffer tool-call-id)
+  "Return the pending permission for TOOL-CALL-ID in BUFFER, with a fenced reply."
+  (let* ((state (+agent-acp--state buffer))
+         (tool (map-nested-elt state (list :tool-calls tool-call-id)))
+         (request (map-elt tool :permission-request-id))
+         (client (map-elt state :client)))
+    (when (and request (not (buffer-local-value 'remote-buffer-disconnected-p buffer))
+               (not (+agent-acp-client-exited-p buffer)))
+      (+agent-acp--fence-permission-response
+       buffer state
+       (list (cons :tool-call tool)
+             (cons :options (map-elt tool :permission-actions))
+             (cons :respond
+                   (lambda (option)
+                     (agent-shell--send-permission-response
+                      :client client :request-id request :option-id option
+                      :state state :tool-call-id tool-call-id))))))))
+
 (defun +agent-acp-set-permission-responder (buffer responder &optional settle-pending)
   "Install RESPONDER in BUFFER; SETTLE-PENDING also handles its current requests."
   (with-current-buffer buffer
@@ -3347,25 +3269,10 @@ different answer has already settled the native ACP request (C15)."
                        (funcall responder
                                 (+agent-acp--fence-permission-response
                                  buffer (+agent-acp--state buffer) permission)))))
-    (when (and settle-pending (not remote-buffer-disconnected-p)
-               (functionp responder) (not (+agent-acp-client-exited-p buffer)))
-      (let* ((state (+agent-acp--state buffer)) (client (map-elt state :client))
-             (calls (copy-sequence (map-pairs (map-elt state :tool-calls)))))
-        (dolist (pair calls)
-          (when-let* ((tool-call-id (car pair)) (tool (cdr pair)) (request (map-elt tool :permission-request-id)))
-            (funcall responder
-                     (list (cons :tool-call tool)
-                           (cons :options (map-elt tool :permission-actions))
-                           (cons :respond
-                                 (lambda (option)
-                                   (when (and (buffer-live-p buffer)
-                                              (not (buffer-local-value 'remote-buffer-disconnected-p buffer))
-                                              (eq state (+agent-acp--state buffer))
-                                              (eq client (map-elt state :client))
-                                              (equal request (map-nested-elt state (list :tool-calls tool-call-id :permission-request-id))))
-                                     (agent-shell--send-permission-response
-                                      :client client :request-id request :option-id option
-                                      :state state :tool-call-id tool-call-id))))))))))))
+    (when (and settle-pending (functionp responder))
+      (dolist (tool-id (map-keys (map-elt (+agent-acp--state buffer) :tool-calls)))
+        (when-let* ((permission (+agent-acp-permission-request buffer tool-id)))
+          (funcall responder permission))))))
 
 (defun +agent-acp-draft (buffer text)
   "Put TEXT in BUFFER's native input for review; do not submit it."
@@ -3663,17 +3570,6 @@ Cancelling, or finding nothing to restore, ends that client."
 (+agent-acp--retire-transcript-workspace)
 
 (require 'tools/agent/appearance)
-(autoload '+agent-gpu-chat-open "tools/agent/gpu-chat" nil t)
-
-(defun +agent-gpu-chat-show-graphically (buffer window)
-  "Publish BUFFER's ETAF chat in a GPU-capable WINDOW."
-  (when (and +agent-gpu-chat-default
-             (window-live-p window)
-             (display-graphic-p (window-frame window)))
-    (with-selected-window window
-      (require 'etaf-gpu)
-      (when (etaf-gpu-available-p buffer)
-        (+agent-gpu-chat-open buffer window)))))
 
 (provide 'tools/agent/acp)
 ;;; tools/agent/acp.el ends here

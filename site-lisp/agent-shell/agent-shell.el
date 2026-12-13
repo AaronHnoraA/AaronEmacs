@@ -2072,11 +2072,11 @@ associated viewport buffer exists, switch to that instead."
   (interactive)
   (let ((shell-buffer (agent-shell--read-shell-buffer
                        :prompt "Switch to agent-shell buffer: ")))
-    (switch-to-buffer (or (when agent-shell-prefer-viewport-interaction
-                            (agent-shell-viewport--buffer
-                             :shell-buffer shell-buffer
-                             :existing-only t))
-                          shell-buffer))))
+    (if-let* ((viewport (and agent-shell-prefer-viewport-interaction
+                              (agent-shell-viewport--buffer :shell-buffer shell-buffer
+                                                           :existing-only t))))
+        (switch-to-buffer viewport)
+      (agent-shell--display-buffer shell-buffer))))
 
 (defun agent-shell-version ()
   "Show `agent-shell' mode version."
@@ -3403,7 +3403,8 @@ Clears STATE's `:expanded-activity-group'."
               :file-path agent-shell--transcript-file)
              (agent-shell--emit-event
               :event 'agent-message-chunk
-              :data (list (cons :text-chunk (map-nested-elt acp-notification '(params update content text)))))
+              :data (list (cons :text-chunk (map-nested-elt acp-notification '(params update content text)))
+                          (cons :markdown content) (cons :new-message new-message)))
              (agent-shell--update-streamed-fragment
               :state state
               ;; Out of turn, key under a dedicated namespace so the
@@ -3539,6 +3540,9 @@ Clears STATE's `:expanded-activity-group'."
              ;; `new-thought-p') and the group's tool statuses (unchanged
              ;; while a pure thought run streams), so relabeling on every
              ;; chunk repeats an identical update and its buffer scan.
+             (agent-shell--emit-event
+              :event 'agent-thought-chunk
+              :data (list (cons :markdown content) (cons :new-message new-thought-p)))
              (when new-thought-p
                (agent-shell--count-group-thought state group-id)
                (agent-shell--refresh-activity-group-header state group-id)
@@ -3609,6 +3613,9 @@ Clears STATE's `:expanded-activity-group'."
               :append t
               :above-last-prompt t))))
           ((equal (map-nested-elt acp-notification '(params update sessionUpdate)) "plan")
+           (agent-shell--emit-event
+            :event 'plan-updated
+            :data (list (cons :entries (map-nested-elt acp-notification '(params update entries)))))
            (agent-shell--update-fragment
             :state state
             :block-id "plan"
@@ -6930,9 +6937,11 @@ Session events:
     :data contains :request-id, :tool-call-id, :option-id, :cancelled
   `agent-message-chunk'   - Agent streamed a chunk of message text
     :data contains :text-chunk (the raw text the agent emitted, nil for a
-    non-text block such as an image).  Emitted once per streamed chunk, so
-    it may fire many times per turn; the shell neither renders nor
-    accumulates the text.
+    non-text block), :markdown (the display content) and :new-message.
+  `agent-thought-chunk'   - Agent streamed an expandable thought
+    :data contains :markdown and :new-message.
+  `plan-updated'          - Agent replaced its plan
+    :data contains :entries from the provider.
   `turn-complete'         - Agent turn finished and prompt ready for input
     :data contains :stop-reason and :usage
   `session-title-changed' - Session title updated

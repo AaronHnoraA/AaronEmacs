@@ -26,6 +26,28 @@
               (eq (+agent-view-session (window-buffer window)) buffer))
             (window-list frame 'nomini)))
 
+(defun +agent-view-visible-p (buffer &optional visible-only)
+  "Find a window displaying BUFFER, limiting to visible frames if VISIBLE-ONLY."
+  (seq-some (lambda (frame)
+              (when (or (not visible-only) (eq (frame-visible-p frame) t))
+                (+agent-view--window-for-session buffer frame)))
+            (frame-list)))
+
+(defun +agent-view-windows (buffer)
+  "Return all live presentation windows for BUFFER."
+  (cl-loop for frame in (frame-list)
+           append (seq-filter
+                   (lambda (window)
+                     (eq (+agent-view-session (window-buffer window)) buffer))
+                   (window-list frame 'nomini))))
+
+(autoload '+agent-gpu-chat-open "tools/agent/gpu-chat" nil t)
+
+(defun +agent-view-present (buffer window)
+  "Mount BUFFER's conversation in WINDOW and return that window."
+  (+agent-gpu-chat-open buffer window)
+  window)
+
 (defun +agent-view--replacement-deletable-p (window _frame)
   "Keep a synchronously replaced execution view through native buffer kill."
   (not (memq window +agent-view-replacement-windows)))
@@ -108,11 +130,9 @@
   (let ((previous (+agent-view--previous window))
         (origin (+agent-view-origin-window window)))
     (+agent-view--record window buffer origin previous)
-    (set-window-dedicated-p window nil)
-    (set-window-buffer window buffer)
     (select-frame-set-input-focus (window-frame window))
     (select-window window)
-    window))
+    (+agent-view-present buffer window)))
 
 (defun +agent-view--new-dock (buffer frame)
   "Allocate a free right-hand slot without replacing an existing side view."
@@ -145,7 +165,7 @@ It expires with the restart/resume command and never becomes buffer ownership.")
             :record (copy-sequence (window-parameter window '+agent-view))
             :origin (+agent-view-origin-window window)))))
 
-(defun +agent-view-show (buffer)
+(defun +agent-view--place (buffer)
   "Show BUFFER in the current view, a local view, or a new local dock.
 A buffer's former popup membership never overrides the active chat window.
 User-created agent splits and windows in other frames are left alone."
@@ -179,10 +199,13 @@ User-created agent splits and windows in other frames are left alone."
     (cond
      ;; Explicit domain intervention displays retain their own frame contract.
      (special
-      (funcall custom buffer)
-      (when (eq (window-buffer (selected-window)) buffer)
-        (+agent-view--record (selected-window) buffer origin))
-      (selected-window))
+      (let* ((result (funcall custom buffer))
+             (window (cond ((window-live-p result) result)
+                           ((eq (+agent-view-session (window-buffer)) buffer) (selected-window))
+                           (t (+agent-view-visible-p buffer)))))
+        (when window
+          (+agent-view--record window (window-buffer window) origin)
+          window)))
      ((or (eq (plist-get request :kind) 'popup)
           (and window (window-parameter window '+portal-popup)))
       (let ((previous (or previous (and window (+agent-view--previous window)))))
@@ -190,14 +213,13 @@ User-created agent splits and windows in other frames are left alone."
         (when (window-live-p window) (select-window window))
         (+portal-popup-display-buffer buffer)
         (setq window (selected-window))
-        (+agent-view--record window buffer origin previous)
+        (+agent-view--record window (window-buffer window) origin previous)
         (select-window window)
         window))
      (window
       (let ((previous (or previous (+agent-view--previous window))))
         (+agent-view--record window buffer origin previous)
         (set-window-dedicated-p window nil)
-        (set-window-buffer window buffer)
         (when (window-parameter window 'agent-workspace)
           (set-window-parameter window 'agent-workspace-root
                                 (buffer-local-value '+agent-acp-session-root buffer)))
@@ -207,7 +229,7 @@ User-created agent splits and windows in other frames are left alone."
      ((and popup-preference (not request))
       (select-frame frame)
       (+portal-popup-display-buffer buffer)
-      (+agent-view--record (selected-window) buffer origin)
+      (+agent-view--record (selected-window) (window-buffer) origin)
       (selected-window))
      (t
       (let ((window (+agent-view--new-dock buffer frame)))
@@ -218,15 +240,20 @@ User-created agent splits and windows in other frames are left alone."
         (select-window window)
         window)))))
 
+(defun +agent-view-show (buffer)
+  "Show BUFFER's ETAF conversation using the active window's placement."
+  (when-let* ((window (+agent-view--place buffer)))
+    (+agent-view-present buffer window)))
+
 (defun +agent-view--restore-editor (window record)
   "Restore WINDOW's non-agent content without resurrecting another session."
   (let* ((previous (plist-get record :previous))
          (buffer (car previous)))
-    (unless (and (buffer-live-p buffer) (not (+agent-acp-agent-buffer-p buffer)))
+    (unless (and (buffer-live-p buffer) (not (+agent-acp-agent-buffer-p (+agent-view-session buffer))))
       (setq previous
             (seq-find (lambda (entry)
                         (and (buffer-live-p (car entry))
-                             (not (+agent-acp-agent-buffer-p (car entry)))
+                             (not (+agent-acp-agent-buffer-p (+agent-view-session (car entry))))
                              (not (string-prefix-p " " (buffer-name (car entry))))))
                       (window-prev-buffers window))
             buffer (car previous))
@@ -265,7 +292,7 @@ User-created agent splits and windows in other frames are left alone."
                (kind (+agent-view--kind window)))
           (set-window-parameter window '+agent-view nil)
           (pcase kind
-            ('popup (+portal-popup-hide-buffer presentation))
+            ('popup (+portal-popup-hide-buffer buffer))
             ('dock (delete-window window))
             (_ (+agent-view--restore-editor window record)))
           (when (and foreground (window-live-p origin) (not (eq origin window)))
@@ -282,9 +309,9 @@ Only the still-owned window is repaired; an editor repurposed meanwhile is
 never reclaimed by an old return record."
   (when-let* ((window (plist-get view :window))
               ((window-live-p window))
-              ((eq (+agent-view-session
-                    (plist-get (window-parameter window '+agent-view) :buffer))
-                   old-buffer)))
+              (current (plist-get (window-parameter window '+agent-view) :buffer))
+              ((or (eq (+agent-view-session current) old-buffer)
+                   (eq current (plist-get (plist-get view :record) :buffer)))))
     (let ((record (plist-get view :record)))
       (set-window-parameter window '+agent-view nil)
       (save-selected-window

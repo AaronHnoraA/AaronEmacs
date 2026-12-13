@@ -312,42 +312,42 @@ Done
           (should (= 0 (buffer-size buffer))))))))
 
 (ert-deftest agent-c63-resume-preview-is-destroyed-on-accept-and-cancel ()
-  "Each Resume invocation releases its actual child frame on exit."
+  "Each Resume invocation releases its ETAF panel on exit."
   (skip-unless (display-graphic-p))
-  (require 'posframe)
+  (require 'aaron-ui-float)
   (require 'consult)
   (let ((+agent-history-preview-buffer (generate-new-buffer-name " *resume-preview-test*"))
         (row (list :agent "codex" :id "preview-test" :title "Resume preview"
                    :updated (float-time)))
-        frames)
+        panels)
     (unwind-protect
         (dolist (action '(accept cancel))
           (let (shown cancelled)
-            (cl-letf* ((show (symbol-function '+agent-history--show-preview))
-                       ((symbol-function '+agent-history--page)
-                        (lambda (&rest _) (list '(("assistant" . "Preview text")))))
-                       ((symbol-function '+agent-history--show-preview)
-                        (lambda (buffer)
-                          (prog1 (funcall show buffer)
-                            (setq shown (buffer-local-value 'posframe--frame buffer))
-                            (setq unread-command-events
-                                  (list (if (eq action 'cancel) ?\C-g ?\r)))))))
-              (let ((selected
-                     (condition-case nil
-                         (with-timeout (5 (error "Resume preview did not exit"))
-                           (+agent-history-read (list row)))
-                       (quit (setq cancelled t) nil))))
-                (if (eq action 'accept)
-                    (should (eq selected row))
-                  (should cancelled))))
-            (should (framep shown))
-            (should-not (frame-live-p shown))
-            (should-not (memq shown frames))
-            (push shown frames)
+            (cl-letf (((symbol-function '+agent-history--page)
+                       (lambda (&rest _) (list '(("assistant" . "Preview text")))))
+                      ((symbol-function 'consult--read)
+                       (lambda (_ &rest options)
+                         (let ((state (plist-get options :state)))
+                           (unwind-protect
+                               (progn
+                                 (funcall state 'preview row)
+                                 (setq shown (aaron-ui-float-panel-for-buffer
+                                              (get-buffer +agent-history-preview-buffer)))
+                                 (if (eq action 'cancel) (signal 'quit nil) row))
+                             (funcall state 'exit nil))))))
+              (let ((selected (condition-case nil (+agent-history-read (list row))
+                                (quit (setq cancelled t) nil))))
+                (if (eq action 'accept) (should (eq selected row)) (should cancelled))))
+            (should shown)
+            (should-not (aaron-ui-float-live-p shown))
+            (should-not (memq shown panels))
+            (push shown panels)
             (let ((buffer (get-buffer +agent-history-preview-buffer)))
               (should (buffer-live-p buffer))
               (should (zerop (buffer-size buffer))))))
-      (posframe-delete +agent-history-preview-buffer))))
+      (+agent-history--hide-preview)
+      (when-let* ((buffer (get-buffer +agent-history-preview-buffer)))
+        (kill-buffer buffer)))))
 
 (ert-deftest agent-c63-preview-scrolls-without-taking-the-keyboard ()
   (let ((buffer (+agent-history--preview-render

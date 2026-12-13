@@ -444,7 +444,7 @@
               (select-window preview)
               (aaron-ui-float--refit panel)
               (should (= fit-width (window-body-width (get-buffer-window content) t)))
-              (should (eq (window-buffer preview) agent))
+              (should (eq (+agent-view-session (window-buffer preview)) agent))
               (with-current-buffer agent (+agent-acp--attention-shown preview))
               (aaron-ui-float-hide panel)
               (should-not (window-live-p preview))

@@ -11,9 +11,10 @@
   (execute-kbd-macro (kbd keys)))
 
 (defun agent-entry-gui-e2e--type (text)
-  "Type TEXT at the selected chat's input and press RET."
-  (goto-char (point-max))
-  (execute-kbd-macro (concat text "\r")))
+  "Type TEXT at the selected ETAF composer and send it."
+  (+agent-gpu-chat-focus 'composer)
+  (execute-kbd-macro text)
+  (agent-entry-gui-e2e--key "M-RET"))
 
 (defun agent-entry-gui-e2e-run ()
   "Return a report of the daily path, from an isolated GUI frame."
@@ -42,18 +43,16 @@
           (let ((origin (selected-window)))
             ;; `agent-shell' opens a new session here.
             (call-interactively #'agent-shell)
-            (setq chat (window-buffer (selected-window)))
-            (set-buffer chat)
+            (setq chat (+agent-view-session (window-buffer (selected-window))))
+            (should (etaf-runtime-for-buffer (window-buffer)))
             (should (+agent-acp-agent-buffer-p chat))
             (agent-flow-e2e--wait (lambda () (+agent-acp-state-value chat '(:init-finished))))
             ;; C53: real C-a/C-k keys stop at the editable prompt boundary.
-            (goto-char (point-max))
+            (should (etaf-text-input-active-p (etaf-runtime-for-buffer (window-buffer))))
             (execute-kbd-macro "draft")
             (agent-entry-gui-e2e--key "C-a")
-            (should (= (point) (agent-shell--prompt-input-start)))
             (agent-entry-gui-e2e--key "C-k")
-            (should-not (agent-shell--prompt-input))
-            (should (overlay-buffer +agent-input--overlay))
+            (should (string-empty-p (with-current-buffer chat (+agent-gpu-chat--native-input))))
             ;; C-c a returns from the chat and leaves it running.
             (agent-entry-gui-e2e--key "C-c a")
             (should (eq (window-buffer (selected-window)) source))
@@ -62,8 +61,7 @@
             ;; And from the editor it recalls that session, creating nothing.
             (let ((sessions (length (+agent-pool-sessions directory))))
               (agent-entry-gui-e2e--key "C-c a")
-              (should (eq (window-buffer (selected-window)) chat))
-              (set-buffer chat)
+              (should (eq (+agent-view-session (window-buffer (selected-window))) chat))
               (should (= sessions (length (+agent-pool-sessions directory)))))
             ;; Local commands at the real input, typed, during a turn.
             (agent-entry-gui-e2e--type "hold")
@@ -76,25 +74,26 @@
               (select-window (aaron-ui-float-content-window panel))
               (agent-entry-gui-e2e--key "q")
               (should-not (aaron-ui-float-visible-p panel)))
-            (should (eq (window-buffer (selected-window)) chat))
-            (set-buffer chat)
+            (should (eq (+agent-view-session (window-buffer (selected-window))) chat))
             ;; The native interrupt is the one stop, and it holds the queue.
-            (should (eq (key-binding (kbd "C-c C-c")) #'+agent-acp-stop))
             (agent-entry-gui-e2e--key "C-c C-c")
             (agent-flow-e2e--wait (lambda () (not (+agent-acp-busy-p chat))))
             (should (= 1 (+agent-acp-held-prompt-count chat)))
             ;; `?' types at the input and opens every action elsewhere.
-            (goto-char (point-max))
-            (should (eq (key-binding (kbd "?")) #'+agent-acp-help-or-insert))
-            (goto-char (point-min))
+            (+agent-gpu-chat-focus 'composer)
+            (agent-entry-gui-e2e--key "?")
+            (should (equal (with-current-buffer chat (+agent-gpu-chat--native-input)) "?"))
+            (+agent-gpu-chat--set-draft (buffer-local-value '+agent-gpu-chat--session chat) "")
+            (etaf-text-input-end 'blur)
             (agent-entry-gui-e2e--key "?")
             (should (eq (transient-scope '+agent-session-menu) chat))
             (should (transient-get-suffix '+agent-session-menu "q"))
             (agent-entry-gui-e2e--key "C-g")
-            (set-buffer chat)
-            (goto-char (point-max))
-            ;; Agent-shell keeps its own key.
-            (should (eq (key-binding (kbd "C-c C-t")) #'agent-shell-set-session-thought-level))
+            (let (configured)
+              (cl-letf (((symbol-function 'agent-shell-set-session-thought-level)
+                         (lambda () (interactive) (setq configured (current-buffer)))))
+                (agent-entry-gui-e2e--key "C-c C-t"))
+              (should (eq configured chat)))
             ;; /agents reaches the manager; the provider never saw any of this.
             (agent-entry-gui-e2e--type "/agents")
             (let ((panel (aaron-ui-float-panel-for-buffer (get-buffer +agent-manager-buffer-name))))
@@ -114,13 +113,13 @@
                            (setq choices (mapcar #'car candidates))
                            (caar candidates))))
                 (call-interactively #'agent-shell))
-              (should (eq (window-buffer (selected-window)) chat))
+              (should (eq (+agent-view-session (window-buffer (selected-window))) chat))
               (should (seq-find (lambda (c) (string-match-p "New agent" c)) choices))
               (should (seq-find (lambda (c) (string-match-p "Resume saved" c)) choices)))
             ;; Inside a chat `agent-shell' still opens another, never a toggle.
             (let ((before (length (+agent-pool-sessions directory))))
               (call-interactively #'agent-shell)
-              (setq extra (window-buffer (selected-window)))
+              (setq extra (+agent-view-session (window-buffer (selected-window))))
               (should-not (eq extra chat))
               (should (+agent-acp-agent-buffer-p extra))
               (should (= (1+ before) (length (+agent-pool-sessions directory)))))

@@ -55,11 +55,15 @@
     (if (or (eq +agent-manager--view 'usage)
             (not (+agent-acp-agent-buffer-p +agent-manager--selected)))
         (aaron-ui-float-clear-preview panel)
-      (let ((owner (current-buffer)) (+agent-acp-previewing t))
-        (aaron-ui-float-preview-buffer
-         panel +agent-manager--selected :sidebar-width 46
-         :on-hide (lambda () (with-current-buffer owner (+agent-manager-hide))))
-        (+agent-render-flush +agent-manager--selected)))))
+      (let* ((owner (current-buffer))
+             (session +agent-manager--selected)
+             (current (aaron-ui-float-preview-window panel))
+             (+agent-acp-previewing t)
+             (window (aaron-ui-float-preview-buffer
+                      panel (if (window-live-p current) (window-buffer current) owner)
+                      :sidebar-width 46
+                      :on-hide (lambda () (with-current-buffer owner (+agent-manager-hide))))))
+        (+agent-view-present session window)))))
 
 (defun +agent-manager--ref (buffer)
   "A retained Host identity independent of BUFFER's mutable display name."
@@ -570,7 +574,9 @@ Without a live selection a new client lists the provider's saved conversations."
                        (aaron-ui-float-panel-for-buffer buffer))))
          (fresh-source (not (and panel (eq (selected-frame) (aaron-ui-float-panel-frame panel)))))
          (origin (selected-window))
-         (source-agent (and (+agent-acp-agent-buffer-p (current-buffer)) (current-buffer)))
+         (source-agent (let ((session (+agent-view-session (window-buffer))))
+                         (cond ((+agent-acp-agent-buffer-p (current-buffer)) (current-buffer))
+                               ((+agent-acp-agent-buffer-p session) session))))
          (directory default-directory)
          (target (remote-file-name-target directory))
          (root (or (and source-agent (buffer-local-value '+agent-acp-session-root source-agent))

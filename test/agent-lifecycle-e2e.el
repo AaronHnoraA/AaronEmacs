@@ -445,7 +445,7 @@
                        :content (list '((type . "text") (text . "hold"))))
     (agent-flow-e2e--wait (lambda () (+agent-acp-structured-turn-p buffer)))
     (should (string-match-p "Cmd-RET queue (this turn's input is frozen)"
-                            (with-current-buffer buffer (overlay-get +agent-input--overlay 'before-string))))
+                            (with-current-buffer buffer (+agent-input--hint))))
     (agent-flow-e2e--send buffer "waits")
     (should (member "waits" (+agent-queue-items buffer)))
     (should-not (string-match-p "Steered: waits" (agent-flow-e2e--text buffer)))
@@ -514,7 +514,7 @@
                                :content '(((type . "text") (text . "hold"))))
           (agent-flow-e2e--send buffer "hold"))
         (should (string-match-p "Cmd-RET steer"
-                                (with-current-buffer buffer (overlay-get +agent-input--overlay 'before-string))))
+                                (with-current-buffer buffer (+agent-input--hint))))
         (with-current-buffer buffer
           (goto-char (point-max))
           (insert "queued follow-up")

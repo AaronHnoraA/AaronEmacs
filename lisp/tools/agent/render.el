@@ -10,6 +10,7 @@
 (require 'cl-lib)
 (require 'map)
 (require 'agent-shell)
+(require 'tools/agent/views)
 
 (defgroup +agent-render nil "Agent display performance." :group 'applications)
 (defcustom +agent-render-policy 'always
@@ -31,7 +32,7 @@ Managed sessions use a buffer-local `visible' policy."
       (with-current-buffer buffer
         (if (or +agent-render--replaying
                 (eq +agent-render-policy 'always)
-                (and (eq +agent-render-policy 'visible) (get-buffer-window buffer t)))
+                (and (eq +agent-render-policy 'visible) (+agent-view-visible-p buffer t)))
             (apply original arguments)
           (let* (;; STATE remains live while hidden.  Pin the turn namespace
                  ;; now so later submissions cannot move earlier output.
@@ -76,7 +77,7 @@ Managed sessions use a buffer-local `visible' policy."
 The global value of `window-buffer-change-functions' receives the frame; only
 a buffer-local entry is passed a window."
   (dolist (window (window-list frame 'nomini))
-    (with-current-buffer (window-buffer window)
+    (with-current-buffer (+agent-view-session (window-buffer window))
       (when (and +agent-render--pending (eq +agent-render-policy 'visible))
         (+agent-render-flush)))))
 

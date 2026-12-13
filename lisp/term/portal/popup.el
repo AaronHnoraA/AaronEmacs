@@ -8,6 +8,7 @@
 (require 'config)
 
 (require 'aaron-ui)
+(require 'tools/agent/views)
 (require 'cl-lib)
 (require 'seq)
 (require 'subr-x)
@@ -332,7 +333,9 @@ CURRENT is the currently displayed popup buffer."
                     #'+portal-popup-display-buffer)
         (+agent-acp--install-workspace-tabs buffer)
         (+portal-popup-agent-keys-mode 1))
-      (+portal-popup-display-buffer buffer))))
+      (+portal-popup-display-buffer buffer)
+      (+agent-gpu-chat-focus 'composer)
+      buffer)))
 
 (defalias '+portal/agent-shell #'+portal-popup/agent
   "Start a managed agent in the global popup from the focused project.")
@@ -461,8 +464,9 @@ CURRENT is the currently displayed popup buffer."
 
 (defun +portal-popup--buffer-p (buffer)
   "Return non-nil when BUFFER is a live popup portal buffer."
-  (and (buffer-live-p buffer)
-       (buffer-local-value '+portal-popup-instance-p buffer)))
+  (let ((buffer (+agent-view-session buffer)))
+    (and (buffer-live-p buffer)
+         (buffer-local-value '+portal-popup-instance-p buffer))))
 
 (defun +portal-popup--live-buffers ()
   "Return every live popup buffer in creation order, pruning dead entries."
@@ -527,9 +531,12 @@ DIRECTORY is used only when creating a buffer."
 (defun +portal-popup--windows (&optional buffer)
   "Return popup windows, across frames for BUFFER or on the selected frame."
   (seq-filter
-   (lambda (window) (window-parameter window '+portal-popup))
+   (lambda (window)
+     (and (window-parameter window '+portal-popup)
+          (or (not buffer)
+              (eq (+agent-view-session (window-buffer window)) (+agent-view-session buffer)))))
    (if buffer
-       (get-buffer-window-list buffer nil t)
+       (mapcan (lambda (frame) (window-list frame 'nomini)) (frame-list))
      (window-list (selected-frame) 'no-minibuf))))
 
 (defun +portal-popup--window (&optional buffer)
@@ -566,7 +573,9 @@ DIRECTORY is used only when creating a buffer."
                        `((side . top)
                          (slot . 1)
                          (window-height . ,(+portal-popup--effective-window-height)))))))
-      (set-window-buffer window buffer)
+      (if (with-current-buffer buffer (derived-mode-p 'agent-shell-mode))
+          (+agent-view-present buffer window)
+        (set-window-buffer window buffer))
       (when (and (window-live-p source) (not (eq source window))
                  (not (window-minibuffer-p source))
                  (eq (window-frame source) (window-frame window))
@@ -586,6 +595,7 @@ DIRECTORY is used only when creating a buffer."
 
 (defun +portal-popup-display-buffer (buffer)
   "Display BUFFER using the shared popup portal window logic."
+  (setq buffer (+agent-view-session buffer))
   (unless (buffer-live-p buffer)
     (user-error "Dead buffer: %s" buffer))
   (let ((origin (and (fboundp '+agent-view-origin-window)
@@ -626,7 +636,7 @@ DIRECTORY is used only when creating a buffer."
           (append (+portal-popup--live-buffers) (list buffer))))
    (select-window (+portal-popup--show-buffer buffer))
    (when (with-current-buffer buffer (derived-mode-p 'agent-shell-mode))
-     (+agent-view--record (selected-window) buffer origin)
+     (+agent-view--record (selected-window) (window-buffer) origin)
      (+agent-acp-touch buffer)
      (+agent-acp-clear-attention buffer)
      (+agent-render-flush buffer))
@@ -697,6 +707,7 @@ From a popup tab, use ace-window to choose the ordinary source window."
 
 (defun +portal-popup-move-buffer-to-window (buffer target)
   "Move popup BUFFER into ordinary TARGET window."
+  (setq buffer (+agent-view-session buffer))
   (unless (+portal-popup--buffer-p buffer)
     (user-error "No popup buffer is available"))
   (let* ((+portal-popup--displaying t)
@@ -706,10 +717,12 @@ From a popup tab, use ace-window to choose the ordinary source window."
     (+portal-popup--release-buffer buffer target)
     (when (eq +portal-popup-current-buffer buffer)
       (setq +portal-popup-current-buffer next))
-    (when (and popup (eq (window-buffer popup) buffer))
+    (when (and popup (eq (+agent-view-session (window-buffer popup)) buffer))
       (if next
           (progn
-            (set-window-buffer popup next)
+            (if (with-current-buffer next (derived-mode-p 'agent-shell-mode))
+                (+agent-view-present next popup)
+              (set-window-buffer popup next))
             (set-window-parameter
              popup '+portal-fixed
              (buffer-local-value '+portal-popup-fixed next)))
@@ -940,7 +953,7 @@ With prefix ARG, create a new popup portal and switch to it."
     (when-let* (((or +portal-popup-current-buffer
                    +portal-popup-buffers))
                 (window (+portal-popup--window)))
-      (let ((buffer (window-buffer window)))
+      (let ((buffer (+agent-view-session (window-buffer window))))
         (unless (or (active-minibuffer-window)
                     (eq (selected-window) window)
                     (buffer-local-value '+portal-popup-fixed buffer))
@@ -953,11 +966,11 @@ With prefix ARG, create a new popup portal and switch to it."
          (window (+portal-popup--window)))
     (cond
      ((and window
-           (eq (window-buffer window) buffer)
+           (eq (+agent-view-session (window-buffer window)) buffer)
            (eq (selected-window) window))
       (+portal/hide-popup))
      ((and window
-           (eq (window-buffer window) buffer))
+           (eq (+agent-view-session (window-buffer window)) buffer))
       (select-window window))
      (t
       (select-window (+portal-popup--show-buffer buffer))))))

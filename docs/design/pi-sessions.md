@@ -49,6 +49,8 @@ prompt 文档和交接，按需参与，不是派工必经层。执行 Agent 只
 - **C4 视图可发现。** Ibuffer 的 Pi 分组列出真实 Pi buffer；Pi Sessions 查看
   当前与历史对话，普通 Agent Manager 只管理执行会话。后台不显示窗口不等于隐藏
   buffer。Dashboard 直接打开主 Pi；Pi Sessions 保留独立历史入口。
+- Pi 聊天和协作侧栏共用 Agent Shell 的 ETAF 视图。项目切换和召回按视图对应的
+  实际会话处理，窗口的来源仍用于还原编辑位置。
 - **C5 生命周期分开。** 关闭聊天视图不停止 client；停止当前回合、结束 Pi、
   换新对话、归档历史分别处理。结束项目 Pi 不结束该项目的执行 Agent。
   新 client 的管理登记失败或取消时清理本次创建的 buffer 与 client，允许重新启动。

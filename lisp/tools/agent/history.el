@@ -1284,8 +1284,10 @@ conversations resume natively, another agent's continue from the transcript.
 Elsewhere each opens with its own agent.  With a prefix argument ALL, list every
 folder rather than this project's."
   (interactive "P")
-  (let* ((source (and (+agent-acp-agent-buffer-p (current-buffer)) (current-buffer)))
-         (directory (if source default-directory
+  (let* ((candidate (+agent-view-session (window-buffer)))
+         (source (cond ((+agent-acp-agent-buffer-p (current-buffer)) (current-buffer))
+                       ((+agent-acp-agent-buffer-p candidate) candidate)))
+         (directory (if source (buffer-local-value 'default-directory source)
                       (or (ignore-errors (+agent-workspace (+agent-acp-project-root)))
                           default-directory)))
          (rows (+agent-history-list directory all source))

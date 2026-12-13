@@ -1,13 +1,8 @@
-;;; tools/agent/appearance.el --- Native chat appearance and input cues -*- lexical-binding: t; -*-
-
-;;; Commentary:
-;; Keep the native transcript, folds and input.  A single moving overlay shows
-;; submission semantics without entering the draft, transcript or undo history.
+;;; tools/agent/appearance.el --- Agent theme and submission cues -*- lexical-binding: t; -*-
 
 ;;; Code:
 (require 'aaron-ui)
 (require 'agent-shell)
-(require 'face-remap)
 (require 'map)
 (require 'subr-x)
 
@@ -19,25 +14,13 @@
 (declare-function +agent-acp-client-exited-p "tools/agent/acp" (buffer))
 (declare-function +agent-acp-held-prompt-count "tools/agent/acp" (buffer))
 (declare-function +agent-acp-pending-prompt-count "tools/agent/acp" (buffer))
-(declare-function +agent-acp-subscribe "tools/agent/acp" (&rest args))
-(declare-function +agent-acp-unsubscribe "tools/agent/acp" (&rest args))
 (declare-function +agent-shell-busy-submit-steer-or-queue "tools/agent/config" (prompt))
-
-(autoload '+agent-chat-ui-enable-h "tools/agent/chat-ui")
-(autoload '+agent-chat--refresh "tools/agent/chat-ui")
-(autoload '+agent-chat-composer-string "tools/agent/chat-ui")
 
 (defun +agent-chat--start (original &rest arguments)
   "Start a session whose presentation is supplied by the Aaron chat UI."
   (let ((agent-shell-show-welcome-message nil)
         (agent-shell-header-style nil))
     (apply original arguments)))
-
-(defun +agent-chat--update-header (_original &rest arguments)
-  "Publish the Aaron header for the current session."
-  (unless (plist-get arguments :cache-enabled)
-    (+agent-chat--refresh))
-  (force-mode-line-update))
 
 (defconst +agent-chat--bootstrap-chrome
   '("starting" "agent_capabilities" "available_commands_update"
@@ -69,10 +52,6 @@
   (aaron-ui-set-face 'agent-shell-input :inherit 'default
                     :foreground 'unspecified :background 'unspecified
                     :weight 'normal :box 'unspecified :extend nil))
-
-(defvar-local +agent-input--overlay nil)
-(defvar-local +agent-input--subscriptions nil)
-(defvar-local +agent-input--face-remap nil)
 
 (defun +agent-input--submission (function)
   "Describe the actual busy submission FUNCTION without invoking it."
@@ -120,35 +99,10 @@
            'face 'agent-shell-secondary))))
      "\n")))
 
-(defun +agent-input--refresh (&optional buffer)
-  "Refresh BUFFER's one input overlay, without changing text or point."
-  (when (buffer-live-p (or buffer (current-buffer)))
-    (with-current-buffer (or buffer (current-buffer))
-      (when (bound-and-true-p +agent-input-mode)
-        (if (agent-shell--prompt-input-start)
-            (let* ((position (marker-position (car comint-last-prompt)))
-                   (window (get-buffer-window (current-buffer) t))
-                   (hint (+agent-input--hint))
-                   (hint (if window (+agent-chat-composer-string hint window) hint)))
-              (unless (overlayp +agent-input--overlay)
-                (setq +agent-input--overlay (make-overlay position position nil t t)))
-              (move-overlay +agent-input--overlay position position)
-              (unless (equal hint (overlay-get +agent-input--overlay 'before-string))
-                (overlay-put +agent-input--overlay 'before-string hint)))
-          (when (overlayp +agent-input--overlay)
-            (delete-overlay +agent-input--overlay)))))))
-
-(defun +agent-input--prompt-sent-a (&rest args)
-  "Refresh the input cue after a prompt is registered with the ACP client."
-  (when (equal (map-elt (plist-get args :request) :method) "session/prompt")
-    (when-let* ((buffer (or (plist-get args :buffer)
-                            (map-elt (plist-get args :state) :buffer))))
-      (+agent-input--refresh buffer))))
-
 (defun +agent-input-beginning-of-line (arg)
   "Move ARG lines as usual, stopping at the editable input's boundary."
   (interactive "p")
-  (let* ((start (agent-shell--prompt-input-start))
+  (let* ((start (and (derived-mode-p 'agent-shell-mode) (agent-shell--prompt-input-start)))
          (input (and start (>= (point) (marker-position (car comint-last-prompt))))))
     (move-beginning-of-line arg)
     (when (and input (< (point) start)) (goto-char start))))
@@ -158,59 +112,24 @@
     (define-key map [remap move-beginning-of-line] #'+agent-input-beginning-of-line)
     map))
 
-(defun +agent-input--cleanup-h ()
-  "Release the input overlay and its native prompt subscription."
-  (when (overlayp +agent-input--overlay) (delete-overlay +agent-input--overlay))
-  (dolist (subscription +agent-input--subscriptions)
-    (+agent-acp-unsubscribe :buffer (current-buffer) :subscription subscription))
-  (when +agent-input--face-remap (face-remap-remove-relative +agent-input--face-remap))
-  (setq +agent-input--overlay nil +agent-input--subscriptions nil +agent-input--face-remap nil))
-
 (define-minor-mode +agent-input-mode
-  "Show native submission and queue cues above this agent's editable prompt."
+  "Show submission and queue cues in the current conversation."
   :lighter nil :keymap +agent-input-mode-map
-  (if +agent-input-mode
-      (progn
-        (unless (derived-mode-p 'agent-shell-mode)
-          (setq +agent-input-mode nil)
-          (user-error "Open an agent-shell buffer first"))
-        (+agent-input--cleanup-h)
-        ;; Comint faces submitted input independently of agent-shell's own
-        ;; input face.  Keep this change local to the chat, leaving shells alone.
-        (setq +agent-input--face-remap
-              (face-remap-add-relative 'comint-highlight-input :inherit 'default :weight 'normal))
-        (let ((buffer (current-buffer)))
-          (dolist (event '(init-finished prompt-ready))
-            (push (+agent-acp-subscribe
-                   :buffer buffer :event event
-                   :callback (lambda (_event)
-                               (+agent-chat--refresh buffer)
-                               (+agent-input--refresh buffer)))
-                  +agent-input--subscriptions)))
-        (add-hook 'kill-buffer-hook #'+agent-input--cleanup-h nil t)
-        (add-hook 'change-major-mode-hook #'+agent-input--cleanup-h nil t)
-        (+agent-input--refresh))
-    (+agent-input--cleanup-h)
-    (remove-hook 'kill-buffer-hook #'+agent-input--cleanup-h t)
-    (remove-hook 'change-major-mode-hook #'+agent-input--cleanup-h t)))
+  (let ((session (+agent-acp-command-buffer))
+        (enabled +agent-input-mode))
+    (with-current-buffer session
+      (setq-local +agent-input-mode enabled)
+      (run-hook-with-args '+agent-acp-changed-functions session))))
 
 (defun +agent-input-enable-h ()
-  "Enable input cues in the current native chat."
-  (+agent-input-mode 1))
+  "Start Agent Shell sessions with their composer cues enabled."
+  (setq-local +agent-input-mode t))
 
 (+agent-appearance-apply-faces-h)
 (add-hook 'enable-theme-functions #'+agent-appearance-apply-faces-h)
 (add-hook 'agent-shell-mode-hook #'+agent-input-enable-h)
-(add-hook 'agent-shell-mode-hook #'+agent-chat-ui-enable-h)
-(add-hook '+agent-acp-changed-functions #'+agent-input--refresh)
-(add-hook '+agent-acp-changed-functions #'+agent-chat--refresh)
 (advice-add 'agent-shell--start :around #'+agent-chat--start)
-(advice-add 'agent-shell--update-header-and-mode-line :around #'+agent-chat--update-header)
 (advice-add 'agent-shell--update-bootstrapping-fragment :around #'+agent-chat--bootstrap-fragment)
-(advice-add 'agent-shell--send-request :after #'+agent-input--prompt-sent-a)
-(dolist (buffer (buffer-list))
-  (with-current-buffer buffer
-    (when (derived-mode-p 'agent-shell-mode) (+agent-input-enable-h))))
 
 (provide 'tools/agent/appearance)
 ;;; tools/agent/appearance.el ends here

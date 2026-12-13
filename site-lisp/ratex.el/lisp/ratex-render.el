@@ -7,7 +7,7 @@
 (require 'ratex-core)
 (require 'ratex-math-detect)
 (require 'ratex-overlays)
-;; posframe is optional; load it dynamically when enabled.
+;; The ETAF preview is optional; load it dynamically when enabled.
 
 (defvar ratex-mode)
 (defvar ratex-render-color)
@@ -53,8 +53,6 @@ leaves the formula or the idle timer renders first.")
 (defvar-local ratex--preview-fragment nil)
 (defvar-local ratex--preview-key nil)
 (defvar-local ratex--edit-source-overlay nil)
-(defvar-local ratex--posframe-last-override-params nil
-  "Last override-parameters used for the posframe, cached for position updates.")
 (defvar-local ratex--posframe-showing-p nil)
 (defvar-local ratex--posframe-failures 0
   "Consecutive posframe display failures in this buffer.
@@ -63,7 +61,7 @@ idle tick, because `ratex-inline-preview' is off and the fallback path draws
 nothing.  Counting the failures lets us report once and stop spinning.")
 (defvar ratex--suppress-scroll-side-effects nil)
 (defvar ratex--cache-gc-timer nil)
-(defconst ratex--posframe-buffer " *ratex-preview*")
+(defvar ratex--etaf-panel nil)
 (defconst ratex--posframe-display-offset-y 28)
 (defconst ratex--posframe-gap-x 10)
 (defconst ratex--posframe-gap-y 8)
@@ -77,7 +75,6 @@ nothing.  Counting the failures lets us report once and stop spinning.")
     (setq-local ratex--posframe-visible nil)
     (setq-local ratex--posframe-fragment nil)
     (setq-local ratex--posframe-last-anchor nil)
-    (setq-local ratex--posframe-last-override-params nil)
     (setq-local ratex--posframe-showing-p nil)))
 
 (defun ratex--source-window (&optional buffer)
@@ -188,7 +185,7 @@ propagates outward."
                   (set-window-start win pos t)
                 (error nil)))))))))
 
-(defun ratex--set-posframe-owner (buffer fragment override-params)
+(defun ratex--set-posframe-owner (buffer fragment)
   "Record BUFFER as the owner of the shared posframe for FRAGMENT."
   (when (and (buffer-live-p ratex--posframe-owner-buffer)
              (not (eq ratex--posframe-owner-buffer buffer)))
@@ -198,9 +195,7 @@ propagates outward."
   (with-current-buffer buffer
     (setq-local ratex--posframe-visible t)
     (setq-local ratex--posframe-fragment fragment)
-    (setq-local ratex--posframe-last-anchor
-                (ratex--preview-anchor-position fragment))
-    (setq-local ratex--posframe-last-override-params override-params)))
+    (setq-local ratex--posframe-last-anchor (ratex--preview-anchor-position fragment))))
 
 (defun ratex--clear-table (table)
   "Empty TABLE in place and return it, creating it when absent."
@@ -226,7 +221,6 @@ propagates outward."
   (setq-local ratex--posframe-visible nil)
   (setq-local ratex--posframe-fragment nil)
   (setq-local ratex--posframe-last-anchor nil)
-  (setq-local ratex--posframe-last-override-params nil)
   (setq-local ratex--posframe-showing-p nil)
   (setq-local ratex--preview-fragment nil)
   (setq-local ratex--preview-key nil)
@@ -984,9 +978,8 @@ user is already looking instead of vanishing silently."
     shown))
 
 (defun ratex--ensure-posframe-loaded ()
-  "Return non-nil when posframe is available; load it if needed."
-  (or (featurep 'posframe)
-      (require 'posframe nil t)))
+  "Load the ETAF floating surface when a graphical preview is requested."
+  (and (display-graphic-p) (require 'etaf-posframe nil t)))
 
 (defun ratex--image-size-pixels (image)
   "Return IMAGE size in pixels."
@@ -1030,61 +1023,50 @@ preview disabled for this buffer.  Re-enable with `M-x ratex-mode'."
   nil)
 
 (defun ratex--display-posframe (fragment &optional response image error-text)
-  "Display IMAGE (or RESPONSE) in a posframe for FRAGMENT.
+  "Display IMAGE (or RESPONSE) in an ETAF panel for FRAGMENT.
 
 With ERROR-TEXT and no image, show the error instead -- a failed render must
 still produce something the user can see."
   (when (and (eq (ratex--preview-style) 'posframe)
              (ratex--ensure-posframe-loaded)
-             (featurep 'posframe)
              (ratex--point-in-fragment-p fragment))
     (let* ((error-text (or error-text (and response (ratex-response-error response))))
            (image (unless error-text
                     (or image (and response (ratex--image-from-response response))))))
       (when (or image error-text)
-        (condition-case nil
+        (condition-case err
             (let* ((anchor (ratex--preview-anchor-position fragment))
                    (ibw 8)
                    (dims (if image
                              (ratex--posframe-pixel-size image ibw)
                            (cons -1 -1)))
-                   (px-w (car dims))
-                   (px-h (cdr dims))
-                   (override-params
-                    (when image
-                      `((width . (text-pixels . ,px-w))
-                        (height . (text-pixels . ,px-h))))))
-              (ratex-debug-log "try posframe fragment=%S size=%S error=%s"
-                               fragment dims (or error-text "none"))
-              (with-current-buffer (get-buffer-create ratex--posframe-buffer)
-                (setq-local truncate-lines nil)
-                (setq-local word-wrap t)
-                (erase-buffer)
-                (insert (if image
-                            (propertize " " 'display image)
-                          (ratex--posframe-error-string error-text))))
+                   (columns (if image (max 1 (ceiling (car dims) (frame-char-width))) 48))
+                   (rows (if image (max 1 (ceiling (cdr dims) (frame-char-height))) 5))
+                   (view (if image
+                             (etaf-node 'image (list :src image :columns columns :rows rows) nil)
+                           (etaf-node 'text nil (list (ratex--posframe-error-string error-text)))))
+                   (theme (etaf-posframe-theme)))
+              (when ratex-posframe-background-color
+                (setq theme (plist-put theme :ui-panel-bg ratex-posframe-background-color)))
               (when (and (buffer-live-p ratex--posframe-owner-buffer)
                          (not (eq ratex--posframe-owner-buffer (current-buffer))))
                 (ratex--hide-posframe))
               (ratex--call-isolated-from-scroll
                (lambda ()
-                 (posframe-show
-                  ratex--posframe-buffer
-                  :position anchor
-                  :poshandler (ratex--posframe-poshandler-for-fragment fragment)
-                  :internal-border-width ibw
-                  :border-width 1
-                  :border-color ratex-posframe-border-color
-                  :background-color ratex-posframe-background-color
-                  :override-parameters override-params)
+                 (setq ratex--etaf-panel
+                       (etaf-posframe-show view :key 'ratex-preview
+                                           :at (ratex--etaf-placement fragment anchor)
+                                           :width columns :height rows :theme theme
+                                           :border (list :width 1 :color ratex-posframe-border-color)
+                                           :auto-hide nil :focusable nil :focus-on-open nil))
                  (ratex--mask-edit-source fragment)))
-              (ratex--set-posframe-owner (current-buffer) fragment override-params)
+              (ratex--set-posframe-owner (current-buffer) fragment)
               (setq-local ratex--posframe-showing-p t)
               (setq-local ratex--posframe-failures 0)
               (ratex-debug-log "posframe success")
               t)
           (error
-           (ratex-debug-log "posframe failed")
+           (ratex-debug-log "ETAF preview failed: %s" (error-message-string err))
            (ratex--note-posframe-failure)))))))
 
 (defun ratex--point-position-relative-to-native-frame (&optional point window)
@@ -1187,19 +1169,23 @@ Strategy mirrors company-box's frame-position logic:
 
 (defun ratex-posframe-poshandler-point-bottom-left-corner-upward-offset (info)
   "Position posframe above point, falling back to below when near screen top."
-  (let* ((above-base (posframe-poshandler-point-bottom-left-corner-upward info))
-         (above-y (- (cdr above-base) ratex--posframe-display-offset-y))
-         (posframe-h (or (plist-get info :posframe-height) 0)))
-    (if (>= (- above-y posframe-h) 0)
-        (cons (car above-base) above-y)
-      (let* ((below-base (posframe-poshandler-point-bottom-left-corner info))
-             (below-y (+ (cdr below-base) ratex--posframe-display-offset-y)))
-        (cons (car below-base) below-y)))))
+  (let* ((position (ratex--point-position-relative-to-native-frame
+                    (ratex--posframe-info-position info) (plist-get info :parent-window)))
+         (height (or (plist-get info :posframe-height) 0))
+         (above (and position (- (cdr position) height ratex--posframe-display-offset-y))))
+    (if (and above (>= above 0))
+        (cons (ratex--posframe-clamp-x (car position) (or (plist-get info :posframe-width) 0)) above)
+      (ratex-posframe-poshandler-point-bottom-left-corner-offset info))))
 
 (defun ratex--posframe-poshandler-for-fragment (fragment)
   "Return the best posframe poshandler for FRAGMENT."
   (or ratex-posframe-poshandler
       #'ratex-posframe-poshandler-point-top-left-corner-offset))
+
+(defun ratex--etaf-placement (fragment anchor)
+  "Anchor the ETAF panel to FRAGMENT's opening position ANCHOR."
+  (let ((handler (ratex--posframe-poshandler-for-fragment fragment)))
+    (lambda (info) (funcall handler (plist-put (copy-sequence info) :position anchor)))))
 
 (defun ratex--hide-posframe ()
   "Hide the posframe preview."
@@ -1215,13 +1201,12 @@ Strategy mirrors company-box's frame-position logic:
           (ratex--clear-posframe-state)))
       (setq ratex--posframe-owner-buffer nil)
       (setq ratex--posframe-owner-window nil)
-      (when (featurep 'posframe)
-        (when (get-buffer ratex--posframe-buffer)
+      (when ratex--etaf-panel
+        (let ((panel ratex--etaf-panel))
+          (setq ratex--etaf-panel nil)
           (ratex--call-isolated-from-scroll
-           (lambda ()
-             (posframe-hide ratex--posframe-buffer))
-           (or owner-window owner-buffer (current-buffer))))
-        (ratex--clear-posframe-state))
+           (lambda () (etaf-posframe-hide panel))
+           (or owner-window owner-buffer (current-buffer)))))
       (when owner-buffer
         (with-current-buffer owner-buffer
           (ratex--unmask-edit-source)))
@@ -1247,8 +1232,7 @@ Strategy mirrors company-box's frame-position logic:
   "Keep floating preview aligned with the active fragment anchor."
   (when (and ratex--posframe-visible
              (eq (ratex--preview-style) 'posframe)
-             (ratex--ensure-posframe-loaded)
-             (featurep 'posframe))
+             ratex--etaf-panel)
     (if (ratex--point-in-fragment-p ratex--posframe-fragment)
         (let ((anchor (ratex--preview-anchor-position
                        ratex--posframe-fragment)))
@@ -1257,15 +1241,9 @@ Strategy mirrors company-box's frame-position logic:
                 (unless (equal anchor ratex--posframe-last-anchor)
                   (ratex--call-isolated-from-scroll
                    (lambda ()
-                     (posframe-show
-                      ratex--posframe-buffer
-                      :position anchor
-                      :poshandler (ratex--posframe-poshandler-for-fragment
-                                   ratex--posframe-fragment)
-                      :border-width 1
-                      :border-color ratex-posframe-border-color
-                      :background-color ratex-posframe-background-color
-                      :override-parameters ratex--posframe-last-override-params)
+                     (etaf-posframe-reshape
+                      ratex--etaf-panel
+                      :at (ratex--etaf-placement ratex--posframe-fragment anchor))
                      (ratex--mask-edit-source ratex--posframe-fragment)))
                   (setq-local ratex--posframe-last-anchor anchor)))
             (error (ratex--hide-posframe))))
