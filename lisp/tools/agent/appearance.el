@@ -15,22 +15,46 @@
 (declare-function +agent-acp-held-prompt-count "tools/agent/acp" (buffer))
 (declare-function +agent-acp-pending-prompt-count "tools/agent/acp" (buffer))
 (declare-function +agent-shell-busy-submit-steer-or-queue "tools/agent/config" (prompt))
+(declare-function +agent-gpu-chat--refresh-chrome "tools/agent/gpu-chat" (buffer))
+(defvar +agent-chat--welcome-enabled nil)
 
 (defun +agent-chat--start (original &rest arguments)
   "Start a session whose presentation is supplied by the Aaron chat UI."
-  (let ((agent-shell-show-welcome-message nil)
+  (let ((+agent-chat--welcome-enabled (or +agent-chat--welcome-enabled agent-shell-show-welcome-message))
+        (agent-shell-show-welcome-message nil)
         (agent-shell-header-style nil))
     (apply original arguments)))
 
 (defconst +agent-chat--bootstrap-chrome
   '("starting" "agent_capabilities" "available_commands_update"
     "available_config_options" "available_models" "available_modes")
-  "Bootstrap display blocks replaced by the chat's status and commands.")
+  "Native bootstrap blocks displayed only in the chat's startup log.")
+
+(defvar-local +agent-chat--startup-log nil
+  "Native bootstrap sections by block ID, capped per section.")
 
 (defun +agent-chat--bootstrap-fragment (original &rest arguments)
-  "Avoid publishing superseded startup blocks while keeping errors visible."
-  (unless (member (plist-get arguments :block-id) +agent-chat--bootstrap-chrome)
-    (apply original arguments)))
+  "Record Agent Shell's startup text for the chat and render other blocks normally."
+  (let* ((id (plist-get arguments :block-id))
+         (buffer (map-elt (plist-get arguments :state) :buffer))
+         (record (and (stringp id) (buffer-live-p buffer))))
+    (when record
+      (with-current-buffer buffer
+        (let* ((previous (alist-get id +agent-chat--startup-log nil nil #'equal))
+               (body (plist-get arguments :body))
+               (title (or (plist-get arguments :label-left) (car previous) id))
+               (prefix (and (not (plist-get arguments :create-new))
+                            (or (not body) (plist-get arguments :append))
+                            (cdr previous)))
+               (text (concat prefix (and body (substring-no-properties
+                                                body 0 (min (- 6000 (length prefix)) (length body)))))))
+          (when (or previous (< (length +agent-chat--startup-log) 24))
+            (setf (alist-get id +agent-chat--startup-log nil nil #'equal)
+                  (cons (substring-no-properties title) text))
+            (when (fboundp '+agent-gpu-chat--refresh-chrome)
+              (+agent-gpu-chat--refresh-chrome buffer))))))
+    (unless (and record (member id +agent-chat--bootstrap-chrome))
+      (apply original arguments))))
 
 (defun +agent-appearance-apply-faces-h (&rest _)
   "Apply Aaron's current palette to native agent faces."

@@ -9,11 +9,13 @@
 (require 'agent-shell-list-edit)
 
 (declare-function +agent-last-reply "tools/agent/menu" (&optional buffer))
+(declare-function agent-shell-openai--codex-ascii-art "agent-shell-openai" ())
+(declare-function agent-shell-anthropic--claude-code-ascii-art "agent-shell-anthropic" ())
 (autoload '+agent-last-reply "tools/agent/menu")
 
 (cl-defstruct +agent-gpu-chat
   backend views entries draft status chrome permissions questions
-  response replied plan tools timer subscription)
+  response replied plan tools timer subscription logo)
 
 (cl-defstruct +agent-gpu-chat-entry
   id title body kind status detail chunks stream source)
@@ -196,6 +198,8 @@
                     :target (unless (equal target "local") target)
                     :model (agent-shell-get-model-name agent-shell--state)
                     :mode (agent-shell-get-mode-name agent-shell--state)
+                    :effort (agent-shell-get-thought-level-name agent-shell--state)
+                    :startup (mapcar #'cdr (reverse +agent-chat--startup-log))
                     :session (or (map-nested-elt agent-shell--state '(:session :title))
                                  +agent-acp-session-name)
                     :hint (and +agent-input-mode
@@ -507,7 +511,7 @@
            (items (seq-keep
                    (lambda (host)
                      (pcase-let ((`(,ref . ,props) host))
-                       (when (and (not (plist-get props :disabled))
+                     (when (and (not (eq ref 'startup-log)) (not (plist-get props :disabled))
                                   (or (eq (plist-get props :tab-index) -1)
                                       (memq (plist-get props :role) '(link button)))
                                   (memq scope (etaf-runtime-host-ancestor-refs runtime ref)))
@@ -757,15 +761,15 @@
   :render
   (let* ((body (etaf-value (+agent-gpu-chat-entry-body entry)))
          (stream (+agent-gpu-chat-entry-stream entry))
+         (title (+agent-gpu-chat-entry-title entry))
+         (user (equal title "You"))
          (markdown (and (consp body) (plist-get body :children))))
     (etaf-view
      (column :ref (+agent-gpu-chat-entry-id entry) :tab-index -1
-             :width 'stretch :item-gap '(lh 0.3) :padding '((lh 0) (ch 1))
-       (etaf-label :if (+agent-gpu-chat-entry-title entry) :text (+agent-gpu-chat-entry-title entry)
-                   :variant 'strong
-                   :color (aaron-ui-color
-                           (if (equal (+agent-gpu-chat-entry-title entry) "You")
-                               'accent-teal 'fg-muted)))
+             :width 'stretch :item-gap '(lh 0.2) :padding '((lh 0.15) (ch 1.5))
+             :border-left (when user (list '(px 2) 'solid (aaron-ui-color 'accent-teal)))
+       (box :if title :font-weight 'bold :color (aaron-ui-color (if user 'accent-teal 'fg-muted))
+         (text (expr (if user "Me" title))))
        (expr (when stream
                (mapcar (lambda (block)
                          (etaf-view (+agent-gpu-chat-stream-block :key (car block) :body (cdr block))))
@@ -824,10 +828,10 @@
          (char-width (plist-get (etaf-display-metrics) :char-width))
          (columns (/ (or (car viewport) (* 40 char-width)) char-width))
          (label (pcase status
-                  ("completed" "Done") ("failed" "Failed")
+                  ("completed" "✓") ("failed" "Failed")
                   ("in_progress" "Running") (_ "Waiting")))
          (color (pcase status
-                  ("failed" 'role-critical) ("in_progress" 'accent-yellow)
+                  ("completed" 'accent-green) ("failed" 'role-critical) ("in_progress" 'accent-yellow)
                   (_ 'fg-muted)))
          (body (and (etaf-value expanded)
                     (etaf-value (+agent-gpu-chat-entry-body entry))))
@@ -842,12 +846,14 @@
      (column :width 'stretch :padding '((lh 0) (ch 1))
        (row :width 'stretch :item-gap '(ch 1)
          (etaf-button :ref (+agent-gpu-chat-entry-id entry)
-                      :variant 'ghost
+                      :variant 'ghost :color (aaron-ui-color 'fg-muted)
+                      :padding '((lh 0) (ch 0))
                       :label (concat (if (etaf-value expanded) "▾ " "▸ ")
                                      title)
                       :help-echo (+agent-gpu-chat-entry-title entry)
                       :on-press (lambda () (etaf-set-value expanded (not (etaf-value expanded)))))
-         (etaf-label :text label :color (aaron-ui-color color)))
+         (box :padding '((lh 0) (ch 0.5))
+           (text :color (aaron-ui-color color) (expr label))))
        (column :if (etaf-value expanded) :width 'stretch :padding '((lh 0) (ch 2))
          (text :if command (expr command))
          (+agent-gpu-chat-output :if (and body (not (string-empty-p body)))
@@ -881,22 +887,30 @@
                              (list key (lambda () (+agent-gpu-chat--respond chat request option)))))
                          options)))
     (etaf-view
-     (etaf-panel :title "Permission"
-       (column :item-gap '(lh 1) :keys keys
-         (etaf-label :text (or (map-elt tool :title) "Tool request"))
-         (box :if preview :width 'stretch :wrap-mode 'word
-           (text (expr preview)))
-         (text :if plan (expr (agent-shell--format-plan plan)))
-         (+agent-gpu-chat-diffs :if (map-elt tool :diffs) :diffs (map-elt tool :diffs))
-         (column :item-gap '(lh 0.2)
-           (expr (mapcar (lambda (option)
-                           (etaf-view
-                            (etaf-button :key (map-elt option :option-id)
-                                         :label (map-elt option :option)
-                                         :help-echo (map-elt option :label)
-                                         :on-press (lambda ()
-                                                     (+agent-gpu-chat--respond chat request option)))))
-                         options))))))))
+     (column :width 'stretch :item-gap '(lh 0.35) :padding '((lh 0.3) (ch 1))
+             :border-left (list '(px 2) 'solid (aaron-ui-color 'accent-yellow))
+             :keys keys
+       (box :width 'stretch :wrap-mode 'word :color (aaron-ui-color 'accent-yellow)
+            :font-weight 'bold
+         (text (expr (concat "Permission · " (or (map-elt tool :title) "Tool request")))))
+       (box :if preview :width 'stretch :wrap-mode 'word
+         (text (expr preview)))
+       (text :if plan (expr (agent-shell--format-plan plan)))
+       (+agent-gpu-chat-diffs :if (map-elt tool :diffs) :diffs (map-elt tool :diffs))
+       (flex :flex-flow '(row wrap) :gap '((lh 0) (ch 2)) :width 'stretch
+         (expr (mapcar (lambda (option)
+                         (etaf-view
+                          (etaf-button :key (map-elt option :option-id)
+                                       :label (map-elt option :option)
+                                       :variant 'ghost :padding '((lh 0) (ch 0))
+                                       :color (aaron-ui-color
+                                               (if (member (map-elt option :kind)
+                                                           '("reject_once" "reject_always"))
+                                                   'fg-muted 'accent-teal))
+                                       :help-echo (map-elt option :label)
+                                       :on-press (lambda ()
+                                                   (+agent-gpu-chat--respond chat request option)))))
+                       options)))))))
 
 (etaf-define-component +agent-gpu-chat-question (&key chat form)
   "Render the provider's question with native field pickers."
@@ -941,6 +955,36 @@
              :overflow 'scroll :min-height '(lh 1) :flex-grow 1 :padding '((lh 1) (ch 1))
        (+agent-gpu-chat-message :chat chat :entry (plist-get page :entry))))))
 
+(etaf-define-component +agent-gpu-chat-header-item (&key label ref color help action)
+  "Draw an Agent Shell header field with optional keyboard and pointer activation."
+  :view
+  (etaf-button :ref ref :variant 'ghost :padding '((lh 0) (ch 0.25))
+               :label label :help-echo help :on-press action
+    (text :color (aaron-ui-color color) (expr label))))
+
+(etaf-define-component +agent-gpu-chat-startup (&key log status)
+  "Show the session's native startup steps in a single collapsible section."
+  :bindings ((expanded (etaf-ref nil)))
+  :render
+  (let ((open (etaf-value expanded)))
+    (etaf-view
+     (column :width 'stretch :padding '((lh 0) (ch 1.5))
+             :item-gap '(lh 0.2)
+       (etaf-button :ref 'startup-log :variant 'ghost :padding '((lh 0) (ch 0))
+                    :label (concat (if open "▾ " "▸ ")
+                                   (if (equal status "Connecting") "Starting agent" "Startup log"))
+                    :on-press (lambda () (etaf-set-value expanded (not open))))
+       (expr (when open
+               (mapcar (lambda (section)
+                         (etaf-view
+                          (column :width 'stretch :padding '((lh 0) (ch 2))
+                            (text :color (aaron-ui-color 'fg-muted) (expr (or (car section) "")))
+                            (box :if (not (string-blank-p (cdr section)))
+                                 :width 'stretch :wrap-mode 'word
+                              (text (expr (replace-regexp-in-string (rx (>= 2 "\n")) "\n"
+                                                                   (string-trim (cdr section)))))))))
+                       log)))))))
+
 (etaf-define-component +agent-gpu-chat-page (&key chat history)
   "The ETAF transcript, permission controls and native editable composer."
   :setup (aaron-ui-etaf-provide-theme)
@@ -954,43 +998,77 @@
          (questions (etaf-value (+agent-gpu-chat-questions chat)))
          (page (etaf-value history))
          (viewport (etaf-viewport))
-         (char-width (plist-get (etaf-display-metrics) :char-width))
-         (wide (>= (or (car viewport) 0) (* 70 char-width))))
+         (char-width (or (plist-get (etaf-display-metrics) :char-width) 1))
+         (columns (/ (or (car viewport) 0) (max 1 char-width)))
+         (wide (>= columns 68))
+         (full-header (>= columns 100))
+         (show-mode (>= columns 60))
+         (agent (or (plist-get chrome :agent) "Agent"))
+         (model (plist-get chrome :model))
+         (effort (plist-get chrome :effort))
+         (mode (plist-get chrome :mode))
+         (startup (plist-get chrome :startup))
+         (logo (+agent-gpu-chat-logo chat))
+         (entries (and (not page) (etaf-value (+agent-gpu-chat-entries chat))))
+         (location (string-join (delq nil (list (plist-get chrome :workspace)
+                                               (plist-get chrome :target))) " @ "))
+         (hint (car (split-string (or (plist-get chrome :hint) "") "\n" t)))
+         (running (equal status "Running"))
+         (shortcut (when hint
+                     (string-join (seq-take (split-string hint " · " t) (if running 2 1)) " · "))))
     (etaf-view
      (flex :flex-direction 'column :width '(vw 100) :height '(vh 100)
            :align-items 'center :overflow 'hidden
            :keys (append (when page (+agent-gpu-chat--history-keys chat history))
                          (+agent-gpu-chat--view-keys chat nil page))
-       (row :width 'stretch :padding '((lh 0.25) (ch 2)) :item-gap '(ch 2)
-            :bgcolor (aaron-ui-color 'bg-panel) :flex-shrink 0
-         (etaf-button :label (or (plist-get chrome :agent) "Agent") :variant 'ghost
-                      :help-echo "Switch session in this project"
-                      :on-press (lambda () (+agent-gpu-chat--switch chat)))
-         (etaf-label :if (and wide (plist-get chrome :session))
-                     :text (truncate-string-to-width (or (plist-get chrome :session) "") 24 nil nil "…")
-                     :variant 'strong)
-         (etaf-label :text status
-                     :variant (if (member status '("Error" "Disconnected" "Client exited"))
-                                  'danger 'muted))
-         (etaf-label :if (plist-get chrome :target)
-                     :text (truncate-string-to-width (or (plist-get chrome :target) "")
-                                                      (if wide 24 12) nil nil "…")
-                     :variant 'muted)
-         (etaf-label :if wide :text (or (plist-get chrome :model) "") :variant 'muted)
-         (etaf-label :if wide :text (or (plist-get chrome :mode) "") :variant 'muted)
-         (etaf-label :if wide :text (or (plist-get chrome :workspace) "") :variant 'muted))
+       (row :ref 'session-header :width 'stretch :padding '((lh 0) (ch 1))
+            :bgcolor (aaron-ui-color 'bg-code) :flex-shrink 0
+         (+agent-gpu-chat-header-item :ref 'session-agent :color 'fg-strong
+                                      :label (truncate-string-to-width agent (if full-header 14 8) nil nil "…")
+                                      :help (or (plist-get chrome :session) "Switch session")
+                                      :action (lambda () (+agent-gpu-chat--switch chat)))
+         (+agent-gpu-chat-header-item :if (and model (>= columns 26)) :ref 'session-model :color 'accent-blue
+                                      :label (concat " ➤ " (truncate-string-to-width model (cond (full-header 15) (show-mode 12) (t 7)) nil nil "…"))
+                                      :help (concat "Change model · " model)
+                                      :action (lambda () (+agent-gpu-chat--backend-command chat #'agent-shell-set-session-model)))
+         (+agent-gpu-chat-header-item :if (and full-header effort) :ref 'session-effort :color 'fg-muted
+                                      :label (concat " ➤ " (truncate-string-to-width effort 8 nil nil "…"))
+                                      :help (concat "Change reasoning effort · " effort)
+                                      :action (lambda () (+agent-gpu-chat--backend-command chat #'agent-shell-set-session-thought-level)))
+         (+agent-gpu-chat-header-item :if (and show-mode mode) :ref 'session-mode :color 'accent-yellow
+                                      :label (concat " ➤ " (truncate-string-to-width mode (if full-header 10 7) nil nil "…"))
+                                      :help (concat "Change session mode · " mode)
+                                      :action (lambda () (+agent-gpu-chat--backend-command chat #'agent-shell-set-session-mode)))
+         (box :if (not (string-empty-p location)) :help-echo location
+              :padding '((lh 0) (ch 0.25))
+           (text :color (aaron-ui-color 'accent-green)
+                 (expr (concat " ➤ " (truncate-string-to-width
+                                      (if show-mode location (or (plist-get chrome :target) location))
+                                      (cond (full-header 18) (show-mode 12)
+                                            (t (max 3 (min 12 (- columns 26)))))
+                                      nil nil "…")))))
+         (box :if (and status (not (equal status "Ready"))) :help-echo status
+           (text :color (aaron-ui-color (if (member status '("Error" "Disconnected" "Client exited"))
+                                            'role-critical 'accent-yellow))
+                 (expr (if full-header (concat "  " (truncate-string-to-width status 12 nil nil "…")) "  ●")))))
        (+agent-gpu-chat-history :if page :chat chat :history history :page page)
        (column :if (not page) :ref 'transcript :flex-grow 1 :flex-basis '(px 0) :min-height '(lh 1)
                :width 'stretch :overflow 'scroll :scroll-anchor 'end :cross-align 'center
          (column :width 'stretch :max-width '(ch 94) :padding '((lh 1) (ch 1))
                  :item-gap '(lh 0.7)
+           (box :if (and logo (not entries)
+                         (<= (apply #'max (mapcar #'string-width (split-string logo "\n"))) (- columns 4)))
+                :padding '((lh 0) (ch 1.5))
+             (text :color (aaron-ui-color (if (equal agent "Claude Code") 'accent-yellow 'fg-muted))
+                   (expr logo)))
+           (+agent-gpu-chat-startup :if startup :log startup :status status)
            (expr (mapcar (lambda (entry)
                            (if (memq (+agent-gpu-chat-entry-kind entry) '(tool thought))
                                (etaf-view (+agent-gpu-chat-tool
                                            :key (+agent-gpu-chat-entry-id entry) :chat chat :entry entry))
                              (etaf-view (+agent-gpu-chat-message
                                          :key (+agent-gpu-chat-entry-id entry) :chat chat :entry entry))))
-                         (etaf-value (+agent-gpu-chat-entries chat))))))
+                         entries))))
        (column :if (and (not page) (or permissions questions)) :ref 'requests
                :width 'stretch :max-width '(ch 94) :max-height '(vh 42)
                :overflow 'scroll :padding '((lh 0) (ch 2)) :flex-shrink 0
@@ -1003,33 +1081,39 @@
                          (etaf-view (+agent-gpu-chat-question :key (map-elt form :id)
                                                             :chat chat :form form)))
                        questions)))
-       (column :if (not page) :width 'stretch :max-width '(ch 94) :padding '((lh 0.5) (ch 2))
-               :item-gap '(lh 0.5) :flex-shrink 0
-         (etaf-label :if (and wide (plist-get chrome :hint))
-                     :text (or (car (split-string (or (plist-get chrome :hint) "") "\n")) "")
-                     :variant 'muted)
-         (etaf-text-input :ref 'composer :value draft :rows 2 :width 'stretch
-                          :hide-label t :placeholder "Message or /command"
-                          :on-focus #'+agent-gpu-chat--composer-focus
-                          :on-change (lambda (text) (+agent-gpu-chat--edit-draft chat text))
-                          :keys (+agent-gpu-chat--composer-keys chat)
-                          :completion-functions (+agent-gpu-chat--completion-functions chat)
-                          :on-submit (lambda (text) (+agent-gpu-chat--send chat text)))
-         (row :width 'stretch :item-gap '(ch 1)
-           (etaf-button :ref 'send :label (if (equal status "Running") "Follow up" "Send")
-                        :variant 'primary
+       (column :if (not page) :ref 'composer-region :width 'stretch :max-width '(ch 94)
+               :padding '((lh 0.35) (ch 1.5)) :item-gap '(lh 0.15) :flex-shrink 0
+               :border-top (list '(px 1) 'solid (aaron-ui-color 'border-subtle))
+         (flex :flex-direction 'row :align-items 'start :width 'stretch :gap '((lh 0) (ch 1))
+           (box :font-weight 'bold (text :color (aaron-ui-color 'accent-teal) "❯"))
+           (etaf-text-input :ref 'composer :value draft :rows 2 :width 'stretch
+                            :variant 'plain :hide-label t :label "Message"
+                            :on-focus #'+agent-gpu-chat--composer-focus
+                            :on-change (lambda (text) (+agent-gpu-chat--edit-draft chat text))
+                            :keys (+agent-gpu-chat--composer-keys chat)
+                            :completion-functions (+agent-gpu-chat--completion-functions chat)
+                            :on-submit (lambda (text) (+agent-gpu-chat--send chat text))))
+         (flex :flex-flow '(row wrap) :width 'stretch :gap '((lh 0) (ch 1))
+           (etaf-button :ref 'send :label (if running "Follow up" "Send")
+                        :variant 'ghost :color (aaron-ui-color 'accent-teal)
+                        :font-weight 'bold
                         :on-press (lambda () (+agent-gpu-chat--submit chat)))
-           (etaf-button :if (equal status "Running") :label "Stop" :variant 'ghost
+           (etaf-button :if running :label "Stop" :variant 'ghost
                         :on-press (lambda () (+agent-acp-stop (+agent-gpu-chat-backend chat))))
            (etaf-button :if (and queue (> queue 0)) :variant 'ghost
                         :label (if (and held (> held 0))
                                    (format "Queue %d · %d held" queue held)
                                  (format "Queue %d" queue))
                         :on-press (lambda () (+agent/queue (+agent-gpu-chat-backend chat))))
-           (etaf-button :if wide :label "Actions" :variant 'ghost
+           (etaf-button :label "Actions" :variant 'ghost
                         :on-press (lambda () (+agent-gpu-chat--backend-command chat #'+agent-session-menu)))
            (etaf-button :label "History" :variant 'ghost
-                        :on-press (lambda () (+agent-gpu-chat--history-page chat history 'latest)))))))))
+                        :on-press (lambda () (+agent-gpu-chat--history-page chat history 'latest)))
+           (box :if (and wide shortcut) :help-echo hint
+             (text :color (aaron-ui-color 'fg-muted) (expr (concat "   " shortcut)))))
+         (box :if (and (not wide) running shortcut) :width 'stretch :wrap-mode 'word
+              :help-echo hint
+           (text :color (aaron-ui-color 'fg-muted) (expr shortcut))))))))
 
 (defun +agent-gpu-chat--attach (backend)
   "Create a view model of BACKEND using its hydrated native history."
@@ -1042,6 +1126,12 @@
                                               ((agent-shell-initialized-p) "Ready")
                                               (t "Connecting")))
                      :chrome (etaf-ref nil)
+                     :logo (when (or agent-shell-show-welcome-message +agent-chat--welcome-enabled)
+                             (pcase (map-nested-elt agent-shell--state '(:agent-config :identifier))
+                               ('codex (when (fboundp 'agent-shell-openai--codex-ascii-art)
+                                         (substring-no-properties (agent-shell-openai--codex-ascii-art))))
+                               ('claude-code (when (fboundp 'agent-shell-anthropic--claude-code-ascii-art)
+                                               (substring-no-properties (agent-shell-anthropic--claude-code-ascii-art))))))
                      :permissions (etaf-ref nil) :questions (etaf-ref nil)
                      :tools (make-hash-table :test #'equal))))
           (+agent-gpu-chat--load-recent chat)

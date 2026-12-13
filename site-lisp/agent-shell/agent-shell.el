@@ -2363,6 +2363,7 @@ For example, a copied tool call renders as:
                        (or (next-single-property-change
                             pos 'shell-maker--marker nil end)
                            end)
+                       (next-single-property-change pos 'invisible nil end)
                        (next-overlay-change pos))))
         (when turn
           (push (format "\n\n# %s\n\n" turn) parts))
@@ -2371,6 +2372,16 @@ For example, a copied tool call renders as:
          ;; carries anyway, and means nothing in a document.
          ((eq section 'indicator))
          ((get-text-property pos 'shell-maker--marker))
+         ;; Some shell-maker failure paths hide the control line without
+         ;; setting its marker property.
+         ((and (get-text-property pos 'invisible)
+               (save-excursion
+                 (goto-char pos)
+                 (when (eolp) (forward-line))
+                 (beginning-of-line)
+                 (and (get-text-property (point) 'invisible)
+                      (looking-at-p "<shell-maker-failed-command>$"))))
+          (push "\n" parts))
          ((eq section 'label-left)
           (when headed
             (push "...\n\n" parts))

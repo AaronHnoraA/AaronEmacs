@@ -31,6 +31,39 @@
 (defun agent-flow-e2e--idle (buffer)
   (agent-flow-e2e--wait (lambda () (not (+agent-acp-busy-p buffer)))))
 
+(ert-deftest agent-flow-e2e-history-hides-shell-maker-control-lines ()
+  (with-temp-buffer
+    (insert "An earlier tool failed."
+            (propertize "\n<shell-maker-failed-command>\n" 'invisible t)
+            "The next reply is visible.")
+    (let ((markdown (agent-shell--buffer-markdown-substring (point-min) (point-max))))
+      (should-not (string-search "<shell-maker-failed-command>" markdown))
+      (should (string-search "An earlier tool failed." markdown))
+      (should (string-search "The next reply is visible." markdown)))
+    (goto-char (point-min))
+    (search-forward "<shell-maker")
+    (should (string-empty-p
+             (agent-shell--buffer-markdown-substring (- (point) 5) (+ (point) 3))))
+    (erase-buffer)
+    (insert "Literal text: <shell-maker-failed-command>")
+    (should (string-search "<shell-maker-failed-command>"
+                           (agent-shell--buffer-markdown-substring (point-min) (point-max))))))
+
+(ert-deftest agent-flow-e2e-startup-log-preserves-fragment-body ()
+  (with-temp-buffer
+    (let ((state (list (cons :buffer (current-buffer)))))
+      (agent-shell--update-bootstrapping-fragment :state state :block-id "starting"
+                                                 :label-left "Starting" :body "Creating client")
+      (agent-shell--update-bootstrapping-fragment :state state :block-id "starting"
+                                                 :label-left "Started")
+      (agent-shell--update-bootstrapping-fragment :state state :block-id "starting"
+                                                 :body "\nReady" :append t)
+      (should (equal (alist-get "starting" +agent-chat--startup-log nil nil #'equal)
+                     '("Started" . "Creating client\nReady")))
+      (agent-shell--update-bootstrapping-fragment :state state :block-id "starting"
+                                                 :body (make-string 7000 ?x) :append t)
+      (should (= (length (cddr (assoc "starting" +agent-chat--startup-log))) 6000)))))
+
 (defun agent-flow-e2e--etaf-button (runtime label)
   "Activate the button with LABEL in the mounted ETAF RUNTIME."
   (let ((ref (car (seq-find
@@ -101,6 +134,23 @@
             (cl-letf (((symbol-function 'agent-shell-project-buffers) #'ignore)
                       ((symbol-function 'agent-shell--context) #'ignore))
               (should (eq backend (agent-shell-shell-buffer :no-create t :no-error t)))
+              (let ((runtime (etaf-runtime-for-buffer view)) opened)
+                (etaf-runtime-flush runtime)
+                (should (etaf-focus runtime 'session-model))
+                (cl-letf (((symbol-function 'agent-shell-set-session-model)
+                           (lambda () (interactive) (setq opened (current-buffer)))))
+                  (if (display-graphic-p)
+                      (let* ((geometry (ebox-node-geometry (etaf-runtime-host-node runtime 'session-model)))
+                             (line-height (plist-get (etaf-display-metrics runtime) :line-height))
+                             (x (+ (plist-get geometry :x) (/ (plist-get geometry :width) 2)))
+                             (y (* (+ (plist-get geometry :y) 0.5) line-height)))
+                        (ebox-pointer-activate view x y))
+                    (etaf-activate runtime)))
+                (should (eq opened backend))
+                (should (etaf-focus runtime 'startup-log))
+                (etaf-activate runtime)
+                (etaf-runtime-flush runtime)
+                (should (string-match-p "Creating client" (prin1-to-string (etaf-runtime-host-tree runtime)))))
               (should (command-completion-default-include-p 'agent-shell-reload view))
               (should-not (command-completion-default-include-p 'agent-shell-reload source))
               (call-interactively #'agent-shell-prompt-compose)
@@ -299,6 +349,9 @@
                     (progn
                       (etaf-runtime-refit runtime (* 40 cell) 24)
                       (etaf-runtime-flush runtime)
+                      (let ((tree (prin1-to-string (etaf-runtime-host-tree runtime))))
+                        (should (string-match-p "Cmd-RET" tree))
+                        (should (string-match-p "Cmd-S-RET" tree)))
                       (let ((requests (ebox-node-geometry
                                        (etaf-runtime-host-node runtime 'requests)))
                             (composer (ebox-node-geometry
