@@ -11,6 +11,7 @@
 (require 'etaf)
 (require 'etaf-ui)
 (require 'aaron-ui-etaf-inline)
+(require 'face-remap)
 (require 'url-util)
 
 (declare-function etaf-posframe-show "etaf-posframe" (view &rest options))
@@ -38,6 +39,27 @@
   (advice-add 'etaf--gpu-probe-frame-fonts :around
               #'aaron-ui-etaf--probe-dedicated-window)
   (require 'aaron-ui-etaf-scroll))
+
+(defun aaron-ui-etaf--apply-text-scale (state)
+  "Apply the owning buffer's native Emacs text scale to GPU STATE."
+  (when-let* ((buffer (etaf--gpu-state-buffer state))
+              ((buffer-live-p buffer)))
+    (with-current-buffer buffer
+      (when (bound-and-true-p text-scale-mode)
+        (let ((scale (expt text-scale-mode-step text-scale-mode-amount)))
+          (cl-callf * (etaf--gpu-state-base-font-size state) scale)
+          (cl-callf * (etaf--gpu-state-base-ascent state) scale))))))
+
+(with-eval-after-load 'etaf-gpu
+  (advice-add 'etaf--gpu-sync-base-metrics :after #'aaron-ui-etaf--apply-text-scale))
+
+(defun aaron-ui-etaf-refresh-text-scale ()
+  "Reflow this ETAF view after changing the normal Emacs text scale."
+  (when-let* (((boundp 'etaf--gpu-states))
+              (state (gethash (current-buffer) etaf--gpu-states))
+              (mount (ebox-buffer-mount (current-buffer))))
+    (etaf--gpu-sync-base-metrics state)
+    (ebox--mutation (ebox--mark (ebox-mount-root mount) ebox--d-layout))))
 
 (defun aaron-ui-etaf--frame (buffer-or-name)
   "Find the frame showing BUFFER-OR-NAME, preferring the selected frame."

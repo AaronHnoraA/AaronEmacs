@@ -117,6 +117,17 @@ createInterface({input:process.stdin}).on('line', line => {
         }
         if(prompt==='crash-later'){text(sid,'Working; the process will exit.\n');setTimeout(()=>process.exit(24),150);break;}
         if(prompt==='titled'){sessions[sid].title='Fixture title';persist();update(sid,{sessionUpdate:'session_info_update',title:'Fixture title'});text(sid,'Titled.\n');finish(sid);break;}
+        if(prompt==='activity-preview'){
+          setTimeout(()=>{
+            if(active.get(sid)!==msg.id)return;
+            update(sid,{sessionUpdate:'agent_thought_chunk',content:{type:'text',text:'Visible provider summary.\n'}});
+            update(sid,{sessionUpdate:'tool_call',toolCallId:'preview-tool',title:'Inspect fixture',kind:'execute',status:'in_progress',locations:[{path:`${sessions[sid].cwd}/preview.svg`}]});
+            update(sid,{sessionUpdate:'tool_call_update',toolCallId:'preview-tool',status:'completed',rawOutput:{formatted_output:'Fixture terminal output'}});
+            text(sid,'**Verified** [Preview link](https://example.org/)\n');
+            setTimeout(()=>{if(active.get(sid)===msg.id)finish(sid);},700);
+          },100);
+          break;
+        }
         if(prompt==='rich-output'){
           update(sid,{sessionUpdate:'plan',entries:[{content:'Inspect fixture',status:'in_progress',priority:'high'}]});
           update(sid,{sessionUpdate:'agent_thought_chunk',content:{type:'text',text:'Fixture reasoning.\n'}});

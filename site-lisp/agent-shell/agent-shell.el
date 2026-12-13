@@ -3549,6 +3549,9 @@ Clears STATE's `:expanded-activity-group'."
             (map-nested-elt acp-notification '(params update toolCallId))
             (append (list (cons :status (map-nested-elt acp-notification '(params update status)))
                           (cons :content (map-nested-elt acp-notification '(params update content))))
+                    (when-let* ((output (map-nested-elt acp-notification '(params update rawOutput formatted_output)))
+                                ((stringp output)))
+                      (list (cons :raw-output (list (cons 'formatted_output output)))))
                     ;; The initial tool_call notification often has a
                     ;; generic title (eg. "grep", "bash", "Read").
                     ;; The tool_call_update may have a more descriptive
