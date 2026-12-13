@@ -23,6 +23,32 @@
 (declare-function +agent-acp-unsubscribe "tools/agent/acp" (&rest args))
 (declare-function +agent-shell-busy-submit-steer-or-queue "tools/agent/config" (prompt))
 
+(autoload '+agent-chat-ui-enable-h "tools/agent/chat-ui")
+(autoload '+agent-chat--refresh "tools/agent/chat-ui")
+(autoload '+agent-chat-composer-string "tools/agent/chat-ui")
+
+(defun +agent-chat--start (original &rest arguments)
+  "Start a session whose presentation is supplied by the Aaron chat UI."
+  (let ((agent-shell-show-welcome-message nil)
+        (agent-shell-header-style nil))
+    (apply original arguments)))
+
+(defun +agent-chat--update-header (_original &rest arguments)
+  "Publish the Aaron header for the current session."
+  (unless (plist-get arguments :cache-enabled)
+    (+agent-chat--refresh))
+  (force-mode-line-update))
+
+(defconst +agent-chat--bootstrap-chrome
+  '("starting" "agent_capabilities" "available_commands_update"
+    "available_config_options" "available_models" "available_modes")
+  "Bootstrap display blocks replaced by the chat's status and commands.")
+
+(defun +agent-chat--bootstrap-fragment (original &rest arguments)
+  "Avoid publishing superseded startup blocks while keeping errors visible."
+  (unless (member (plist-get arguments :block-id) +agent-chat--bootstrap-chrome)
+    (apply original arguments)))
+
 (defun +agent-appearance-apply-faces-h (&rest _)
   "Apply Aaron's current palette to native agent faces."
   (dolist (entry '((agent-shell-prompt accent-teal semi-bold)
@@ -100,8 +126,10 @@
     (with-current-buffer (or buffer (current-buffer))
       (when (bound-and-true-p +agent-input-mode)
         (if (agent-shell--prompt-input-start)
-            (let ((position (marker-position (car comint-last-prompt)))
-                  (hint (+agent-input--hint)))
+            (let* ((position (marker-position (car comint-last-prompt)))
+                   (window (get-buffer-window (current-buffer) t))
+                   (hint (+agent-input--hint))
+                   (hint (if window (+agent-chat-composer-string hint window) hint)))
               (unless (overlayp +agent-input--overlay)
                 (setq +agent-input--overlay (make-overlay position position nil t t)))
               (move-overlay +agent-input--overlay position position)
@@ -155,7 +183,9 @@
           (dolist (event '(init-finished prompt-ready))
             (push (+agent-acp-subscribe
                    :buffer buffer :event event
-                   :callback (lambda (_event) (+agent-input--refresh buffer)))
+                   :callback (lambda (_event)
+                               (+agent-chat--refresh buffer)
+                               (+agent-input--refresh buffer)))
                   +agent-input--subscriptions)))
         (add-hook 'kill-buffer-hook #'+agent-input--cleanup-h nil t)
         (add-hook 'change-major-mode-hook #'+agent-input--cleanup-h nil t)
@@ -171,7 +201,12 @@
 (+agent-appearance-apply-faces-h)
 (add-hook 'enable-theme-functions #'+agent-appearance-apply-faces-h)
 (add-hook 'agent-shell-mode-hook #'+agent-input-enable-h)
+(add-hook 'agent-shell-mode-hook #'+agent-chat-ui-enable-h)
 (add-hook '+agent-acp-changed-functions #'+agent-input--refresh)
+(add-hook '+agent-acp-changed-functions #'+agent-chat--refresh)
+(advice-add 'agent-shell--start :around #'+agent-chat--start)
+(advice-add 'agent-shell--update-header-and-mode-line :around #'+agent-chat--update-header)
+(advice-add 'agent-shell--update-bootstrapping-fragment :around #'+agent-chat--bootstrap-fragment)
 (advice-add 'agent-shell--send-request :after #'+agent-input--prompt-sent-a)
 (dolist (buffer (buffer-list))
   (with-current-buffer buffer

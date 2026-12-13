@@ -15,6 +15,7 @@
     (agent-shell-make-agent-config
      :identifier (if (getenv "AGENT_FLOW_AGY") 'antigravity 'flow-fixture)
      :mode-line-name "Fixture"
+     :welcome-function (lambda (_config) "Upstream welcome fixture")
      :buffer-name "Agent Flow" :shell-prompt "Fixture> "
      :shell-prompt-regexp "Fixture> "
      :client-maker (lambda (buffer)
@@ -66,6 +67,12 @@
             (should (+agent-session-capability-p buffer :load))
             ;; C53: the real input map and display preserve draft and transcript.
             (with-current-buffer buffer
+              (should (equal header-line-format '(:eval +agent-chat--header)))
+              (should (string-match-p "Fixture" +agent-chat--header))
+              (should (string-match-p "Ready" +agent-chat--header))
+              (should-not (string-match-p "Upstream welcome fixture" (buffer-string)))
+              (should-not (string-match-p "Starting agent\\|Agent capabilities\\|Available /commands"
+                                          (buffer-string)))
               (should +agent-input-mode)
               (should (overlay-buffer +agent-input--overlay))
               (let ((hint (overlay-get +agent-input--overlay 'before-string)))

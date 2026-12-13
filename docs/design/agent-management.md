@@ -672,6 +672,7 @@ shell-maker 的目标名，不更换 buffer、进程或原生 session ID。
 | 有界任务回执、完成通知与后台派工命令 | `lisp/tools/agent/{requests,delegate}.el` |
 | 常规视图放置、来源返回、frame 边界与物理替换 | `lisp/tools/agent/views.el` |
 | 原生聊天配色、输入提示和可编辑行首 | `lisp/tools/agent/appearance.el` |
+| 聊天会话标题栏、输入与队列面板 | `lisp/tools/agent/chat-ui.el` |
 | 管理页面的指标、上下文进度和原生表格样式 | `lisp/tools/agent/ui.el` |
 | 会话列表、Inbox、可取消预览与通用操作 | `lisp/tools/agent/sessions.el` |
 | ETAF Agent Manager、分组筛选和 UI 生命周期 | `lisp/tools/agent/manager.el` |
@@ -697,6 +698,13 @@ list/load/resume/fork/steer 能力。Noema 通过显式钩子补充业务 ID、
 `H-A` / `SPC a a` 打开日常管理器；`C-c A S/G/U` 选择同一视图的页签。列表只在可见时合并刷新。Noema 的持久记录仍由其业务视图管理。
 
 ## Agent Shell 聊天 UI 重写
+
+普通会话的标题栏、输入提示和队列摘要由本地 ETAF View 渲染。新会话直接
+进入原生可编辑输入区，连接状态显示在标题栏。模型、模式和斜杠命令仍由
+已有选择器和补全提供，连接错误继续显示在会话正文。会话状态和可见窗口
+尺寸变化后才重新生成显示文本。
+每个 buffer 只缓存当前标题栏和输入面板，缓存保留显示属性，释放 Ebox
+布局树。消息正文、Markdown 和原生工具控件继续使用 Agent Shell 渲染器。
 
 保留 Agent Shell 现有命令、变量、hooks、会话 buffer 和共享 Agent API。
 创建、恢复、队列、审批、问答、工具、日志、模型选择和 Remote 操作仍走
