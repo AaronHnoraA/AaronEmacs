@@ -24,12 +24,15 @@ Noema 继续由自己的 `pages/style.css` 独占现有配色和 Markdown 宽度
 ETAF UI 的内部 `lisp/` 文件或私有函数。现有简单只读报告可继续使用
 `aaron-ui-board`，原生 Customize、Transient 和专用原生视图保持各自入口。
 
-`aaron-ui-float` 承载普通 Emacs buffer 或 ETAF View，不占用原有窗口布局。
+`aaron-ui-etaf-show-panel` 通过 `etaf-posframe-show` 打开独立 ETAF View。
+应用持有需要跨关闭保存的业务状态。关闭浮窗会释放 Runtime。
+`aaron-ui-float` 通过同一个 ETAF 子帧池承载普通 Emacs buffer 或已挂载的
+ETAF View，保留原有窗口布局。
 调用者用 `:kill-on-close` 决定普通 buffer 是否在关闭时结束；隐藏始终保留
 buffer 和会话。ETAF View 的 Runtime 由浮窗承载层挂载和释放。标题栏统一提供
 拖动、红黄绿的关闭／隐藏／大小操作，并可增加页面自己的动作。Dashboard 的
 `[monitor]` 和 mode line 的皮卡丘共用 Performance Watch：前者打开性能总览，
-后者选中“后台任务”页签。图形界面用一个 Aaron UI posframe 承载同一 ETAF View；
+后者选中“后台任务”页签。图形界面用一个 Aaron UI 浮窗承载同一 ETAF View，
 TTY 入口退回普通 buffer。隐藏保留页签与筛选状态，并停止页面自动刷新；关闭
 结束共享 buffer。任务页签打开原生管理器时先隐藏浮窗，再在主 frame 显示管理器。
 
@@ -39,6 +42,7 @@ TTY 入口退回普通 buffer。隐藏保留页签与筛选状态，并停止页
 | --- | --- |
 | 图形应用、列表、按钮、布局 | `etaf-view`、ETAF UI 和 `aaron-ui-etaf-mount-graphics`。Ebox 与 ECSS 承载布局和样式，EGFX 绘制图形 View。 |
 | 状态与主题 | `etaf-ref`、`etaf-set-value`、`aaron-ui-etaf-provide-theme`。应用持有业务状态，ETAF 接收渲染需要的状态。 |
+| 浮窗 | 新 View 用 `aaron-ui-etaf-show-panel`。复用现有 Buffer、会话或并排预览时用 `aaron-ui-float-show`。 |
 | 编辑与窗口 | 原生 Buffer、Window、Keymap 和 Minibuffer，保留输入法、选择、撤销、搜索与项目上下文。 |
 | Markdown | `etaf-doc-markdown-parse`、`etaf-doc-markdown-view-block`。应用控制解析时机、缓存和链接动作。 |
 | 自由绘制、动画与动态像素 | `aaron-ui-native-canvas-available-p` 按 frame 检查，`create-image` 的 `canvas` 类型与 `canvas-refresh`。刷新时传入实际挂在 buffer 上的 image spec。 |
@@ -76,7 +80,7 @@ ETAF 系列通过 ETAF 官方包归档安装，EGFX 通过 Emacs GFX 包归档�
   需持续运行的应用由调用方显式管理 session。
 - **C4** Config 管理直接使用原生 Customize；注册表、校验、应用与存储由
   Config 后端负责，不另建设置界面。
-- **C5** ETAF、ETAF UI、ETAF Doc 和 posframe 在启动时只登记包与命令；首次打开相关
+- **C5** ETAF、ETAF UI、ETAF Doc 和 ETAF Posframe 在启动时只登记包与命令，首次打开相关
   页面或浮窗时才加载实现。
 - **C6** Markdown 文档浮窗在打开时读取并解析本地文档，使用 ETAF Doc 的
   Markdown 渲染器、目录和滚动容器。鼠标和键盘都可激活网页链接、本页标题

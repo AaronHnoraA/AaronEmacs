@@ -25,7 +25,7 @@
 (declare-function aaron-ui-float-show "aaron-ui-float" (buffer &rest options))
 (declare-function aaron-ui-float-panel-for-buffer "aaron-ui-float" (buffer))
 (declare-function aaron-ui-float-close "aaron-ui-float" (&optional panel no-kill))
-(declare-function posframe-workable-p "posframe" ())
+(declare-function aaron-ui-float-available-p "aaron-ui-float" ())
 (declare-function +activity-board/refresh "ui/activity/config" ())
 (declare-function +activity-board/toggle-auto-refresh "ui/activity/config" ())
 (declare-function +activity-board-keys-mode "ui/activity/config" (&optional arg))
@@ -1209,7 +1209,7 @@ This samples once and does not mutate or display the performance board."
   "Display shared watch BUFFER in the Aaron UI float or a TTY window."
   (if (and (display-graphic-p)
            (require 'aaron-ui-float nil t)
-           (posframe-workable-p))
+           (aaron-ui-float-available-p))
       (aaron-ui-float-show buffer :key 'performance-watch :title "监控"
                            :width '(fraction 0.8) :height '(fraction 0.8)
                            :owned t :on-hide #'+performance--float-hidden)

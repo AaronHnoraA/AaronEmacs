@@ -10,7 +10,6 @@
 (require 'subr-x)
 (require 'aaron-ui-etaf)
 (require 'etaf-doc)
-(require 'url-util)
 
 (autoload 'config-board "config-tools" nil t)
 (autoload '+config/ask-agent "tools/agent/config" nil t)
@@ -28,25 +27,6 @@
   "Return the Host reference for Markdown heading ID."
   (intern (format "aaron-ui-doc-%s" id)))
 
-(defun aaron-ui-docs-palette ()
-  "Return the semantic Markdown colors for the current Aaron theme."
-  (mapcar (lambda (entry)
-            (cons (car entry) (aaron-ui-color (cdr entry))))
-          '((:ink . fg-main) (:muted . fg-muted) (:faint . fg-faint)
-            (:heading . fg-strong) (:accent . accent-cyan)
-            (:accent-soft . bg-surface-strong) (:panel . bg-panel)
-            (:code-bg . bg-code) (:border . border-subtle)
-            (:quote-bg . bg-elevated) (:quote-bar . accent-blue)
-            (:table-header . bg-panel) (:table-stripe . bg-elevated)
-            (:ok . accent-green) (:ok-soft . bg-success)
-            (:warn . accent-yellow) (:warn-soft . bg-elevated)
-            (:danger . accent-red-strong) (:danger-soft . bg-danger)
-            (:important . accent-mauve) (:important-soft . bg-elevated))))
-
-(defun aaron-ui-docs--decode-url-part (part)
-  "Decode a Markdown link's path or fragment PART as UTF-8."
-  (decode-coding-string (url-unhex-string (encode-coding-string part 'utf-8)) 'utf-8))
-
 (defun aaron-ui-docs--follow-link (url file actions)
   "Follow Markdown URL relative to FILE, keeping ACTIONS on linked pages."
   (cond
@@ -54,9 +34,9 @@
     (browse-url url))
    (t
     (let* ((separator (string-search "#" url))
-           (relative (aaron-ui-docs--decode-url-part (substring url 0 separator)))
+           (relative (aaron-ui-etaf-decode-link (substring url 0 separator)))
            (heading (and separator
-                         (aaron-ui-docs--decode-url-part (substring url (1+ separator))))))
+                         (aaron-ui-etaf-decode-link (substring url (1+ separator))))))
       (if (string-empty-p relative)
           (aaron-ui-docs--scroll-to (etaf-runtime-for-buffer (current-buffer)) heading)
         (let ((target (expand-file-name relative (file-name-directory file))))
@@ -187,7 +167,7 @@ Run ON-SELECT after jumping when the outline is in a drawer."
          (toolbar (or actions compact-outline))
          (rows (max 12 (or (cdr viewport) 32)))
          (body-height (max 6 (- rows (if toolbar 3 1))))
-         (env (list :palette (aaron-ui-docs-palette)
+         (env (list :palette (aaron-ui-etaf-markdown-palette)
                     :features (plist-get document :features)
                     :line-grid t
                     :open-link (lambda (url)

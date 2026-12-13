@@ -36,9 +36,10 @@
 (declare-function vertico-exit "vertico" (&optional arg))
 (declare-function markdown-view-mode "markdown-mode" ())
 (declare-function consult--read "consult" (table &rest options))
-(declare-function posframe-show "posframe" (buffer-or-name &rest args))
-(declare-function posframe-delete-frame "posframe" (buffer-or-name))
-(declare-function posframe-workable-p "posframe" ())
+(declare-function aaron-ui-float-show "aaron-ui-float" (buffer &rest options))
+(declare-function aaron-ui-float-close "aaron-ui-float" (&optional panel no-kill))
+(declare-function aaron-ui-float-panel-for-buffer "aaron-ui-float" (buffer))
+(declare-function aaron-ui-float-available-p "aaron-ui-float" ())
 (declare-function consult--lookup-cdr "consult" (selected candidates &rest _))
 (declare-function noema-sessions-native-binding "noema-sessions" (id root))
 (declare-function +agent-acp-mark-session-buffer "tools/agent/acp" (buffer name agent directory))
@@ -898,34 +899,18 @@ frame wide enough, otherwise right-aligned just above the minibuffer."
               (max 0 (- mini-top (* ch (1+ lines)) (/ ch 2)))
               +agent-history--preview-width lines)))))
 
-(defvar +agent-history--preview-geometry nil
-  "Geometry of the preview being shown, from `+agent-history--preview-geometry'.")
-
-(defun +agent-history--preview-poshandler (_info)
-  "Place the preview box where `+agent-history--preview-geometry' says."
-  (cons (nth 0 +agent-history--preview-geometry)
-        (nth 1 +agent-history--preview-geometry)))
-
 (defun +agent-history--show-preview (buffer)
   "Show preview BUFFER in the hover box, or in a window without a GUI.
 Return non-nil when it is the box, which leaves the window layout alone."
-  (if (and (require 'posframe nil t) (posframe-workable-p))
+  (if (and (display-graphic-p) (require 'aaron-ui-float nil t)
+           (aaron-ui-float-available-p))
       (let* ((frame (window-frame (minibuffer-selected-window)))
              (geometry (+agent-history--preview-geometry
                         (or (frame-parent frame) frame))))
-        (setq +agent-history--preview-geometry geometry)
-        (posframe-show buffer
-                       :poshandler #'+agent-history--preview-poshandler
-                       :width (nth 2 geometry) :height (nth 3 geometry)
-                       :left-fringe 8 :right-fringe 8
-                       :border-width 1
-                       :border-color (face-background 'child-frame-border nil t)
-                       :background-color (face-background
-                                          (if (facep 'lsp-ui-doc-background)
-                                              'lsp-ui-doc-background
-                                            'default)
-                                          nil t)
-                       :accept-focus nil)
+        (aaron-ui-float-show buffer :key 'agent-history-preview
+                             :position (cons (nth 0 geometry) (nth 1 geometry))
+                             :width (nth 2 geometry) :height (nth 3 geometry)
+                             :fringe-width 8 :focusable nil :chrome nil)
         t)
     (display-buffer buffer '((display-buffer-reuse-window display-buffer-use-some-window
                                                           display-buffer-pop-up-window)
@@ -935,11 +920,11 @@ Return non-nil when it is the box, which leaves the window layout alone."
 (defun +agent-history--hide-preview ()
   "Delete the preview frame and empty its reusable buffer."
   (when-let* ((buffer (get-buffer +agent-history-preview-buffer)))
-    (when (fboundp 'posframe-delete-frame)
-      (posframe-delete-frame buffer))
+    (when-let* (((featurep 'aaron-ui-float))
+                (panel (aaron-ui-float-panel-for-buffer buffer)))
+      (aaron-ui-float-close panel t))
     (dolist (window (get-buffer-window-list buffer nil t))
-      (unless (frame-parameter (window-frame window) 'posframe-buffer)
-        (ignore-errors (quit-restore-window window 'bury))))
+      (ignore-errors (quit-restore-window window 'bury)))
     (with-current-buffer buffer
       (setq +agent-history--preview-entry nil)
       (let ((inhibit-read-only t)) (erase-buffer)))))

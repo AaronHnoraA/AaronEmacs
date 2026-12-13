@@ -14,6 +14,7 @@
 (require 'tools/agent/ui)
 
 (declare-function aaron-ui-float-show "aaron-ui-float" (buffer &rest options))
+(declare-function aaron-ui-float-available-p "aaron-ui-float" ())
 (declare-function aaron-ui-float-panel-for-buffer "aaron-ui-float" (buffer))
 (declare-function aaron-ui-float-hide "aaron-ui-float" (&optional panel))
 (declare-function agent-shell--prompt-queue-process-next "agent-shell-prompt-queue" ())
@@ -386,7 +387,7 @@ interrupting its work is a separate, explicit decision."
          (buffer (+agent-queue--mount session)))
     (with-current-buffer buffer (setq-local +agent-queue--origin origin))
     (add-hook '+agent-acp-changed-functions #'+agent-queue--changed-h)
-    (if (and (display-graphic-p) (require 'aaron-ui-float nil t) (posframe-workable-p))
+    (if (and (display-graphic-p) (require 'aaron-ui-float nil t) (aaron-ui-float-available-p))
         (aaron-ui-float-show buffer :key 'agent-queue :title "Agent queue"
                              :width '(fraction 0.6) :height '(fraction 0.5)
                              :owned t :on-hide #'+agent-queue--suspend)

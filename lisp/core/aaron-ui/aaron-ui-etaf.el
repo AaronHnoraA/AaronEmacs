@@ -11,8 +11,11 @@
 (require 'etaf)
 (require 'etaf-ui)
 (require 'aaron-ui-etaf-inline)
+(require 'url-util)
 
 (declare-function etaf-gpu-available-p "etaf-gpu" (&optional buffer-or-name))
+(declare-function etaf-posframe-show "etaf-posframe" (view &rest options))
+(defvar posframe-mouse-banish-function)
 
 (defun aaron-ui-etaf--probe-dedicated-window (probe frame window)
   "Let ETAF's temporary font PROBE use FRAME's dedicated WINDOW."
@@ -73,6 +76,25 @@ unavailable EGFX renderer signals an error before mounting."
 (defvar aaron-ui-etaf--theme-ref nil
   "Shared reactive Theme for Aaron UI ETAF applications.")
 
+(defun aaron-ui-etaf-decode-link (part)
+  "Decode a Markdown link's path or fragment PART as UTF-8."
+  (decode-coding-string (url-unhex-string (encode-coding-string part 'utf-8)) 'utf-8))
+
+(defun aaron-ui-etaf-markdown-palette ()
+  "Return the shared ETAF Doc colors for the current Aaron theme."
+  (mapcar (lambda (entry)
+            (cons (car entry) (aaron-ui-color (cdr entry))))
+          '((:ink . fg-main) (:muted . fg-muted) (:faint . fg-faint)
+            (:heading . fg-strong) (:accent . accent-cyan)
+            (:accent-soft . bg-surface-strong) (:panel . bg-panel)
+            (:code-bg . bg-code) (:border . border-subtle)
+            (:quote-bg . bg-elevated) (:quote-bar . accent-blue)
+            (:table-header . bg-panel) (:table-stripe . bg-elevated)
+            (:ok . accent-green) (:ok-soft . bg-success)
+            (:warn . accent-yellow) (:warn-soft . bg-elevated)
+            (:danger . accent-red-strong) (:danger-soft . bg-danger)
+            (:important . accent-mauve) (:important-soft . bg-elevated))))
+
 (defun aaron-ui-etaf-theme (&optional variant)
   "Return ETAF and ETAF UI Theme tokens for Aaron VARIANT.
 VARIANT defaults to the currently selected Aaron theme."
@@ -120,6 +142,18 @@ VARIANT defaults to the currently selected Aaron theme."
       (when surface
         (etaf-surface-declare surface :theme theme)))))
 
+(defun aaron-ui-etaf-show-panel (view &rest options)
+  "Open VIEW in the shared ETAF panel host with the Aaron palette.
+OPTIONS are the public `etaf-posframe-show' options.  Closing the panel
+releases its Runtime, so an application that needs to reopen must own
+its durable state outside the panel."
+  (require 'etaf-posframe)
+  (let ((posframe-mouse-banish-function #'ignore))
+    (apply #'etaf-posframe-show view
+           (if (plist-member options :theme)
+               options
+             (plist-put options :theme (aaron-ui-etaf-theme-ref))))))
+
 (etaf-define-component aaron-ui-etaf-preview-page ()
   "Show the standard Aaron palette on official ETAF UI Components."
   :bindings ((status (etaf-ref "Ready")))
@@ -143,7 +177,7 @@ VARIANT defaults to the currently selected Aaron theme."
           (etaf-button :label "Reset" :variant 'secondary
                        :on-press (lambda ()
                                    (setf (etaf-value status) "Ready"))))))
-    (etaf-label :text "Tab 切换控件；RET 激活；q 关闭图形浮窗。"
+    (etaf-label :text "Tab 切换控件，RET 激活，q 关闭浮窗。"
                 :variant 'muted)))
 
 ;;;###autoload
@@ -152,11 +186,9 @@ VARIANT defaults to the currently selected Aaron theme."
   (interactive)
   (let ((view (etaf-view (aaron-ui-etaf-preview-page))))
     (if (display-graphic-p)
-        (progn
-          (require 'aaron-ui-float)
-          (aaron-ui-float-show-view
-           view :key 'aaron-ui-etaf-preview
-           :title "Aaron UI · ETAF" :width 54 :height 15))
+        (aaron-ui-etaf-show-panel
+         view :key 'aaron-ui-etaf-preview :title "Aaron UI · ETAF"
+         :width 54 :height 15 :focusable t :draggable t)
       (pop-to-buffer (etaf-mount "*Aaron UI ETAF Preview*" view)))))
 
 (provide 'aaron-ui-etaf)

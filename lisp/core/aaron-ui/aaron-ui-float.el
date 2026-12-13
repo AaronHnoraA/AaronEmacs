@@ -9,13 +9,15 @@
 
 (require 'cl-lib)
 (require 'subr-x)
-(require 'posframe)
 (require 'aaron-ui)
+
+(defvar etaf-pip-frame-backend)
 
 (cl-defstruct (aaron-ui-float--panel (:constructor aaron-ui-float--make))
   buffer frame parent key title width height owned kill-on-close on-close
   on-hide actions green-left green-right green-help
-  header-before position size expanded normal-size preview-window)
+  header-before position size expanded normal-size preview-window
+  (focusable t) (chrome t) (fringe-width 0))
 
 (defvar aaron-ui-float--panels nil "Live Aaron UI floating surfaces.")
 (defvar-local aaron-ui-float--current nil "Floating host of this buffer.")
@@ -66,6 +68,61 @@
   (while (frame-parent frame)
     (setq frame (frame-parent frame)))
   frame)
+
+(defun aaron-ui-float-available-p ()
+  "Whether the selected frame can host a graphical Aaron floating surface."
+  (and (not noninteractive) (not emacs-basic-display) (display-graphic-p)
+       (not (eq (frame-parameter nil 'minibuffer) 'only))))
+
+(defun aaron-ui-float--park-frame (panel)
+  "Return PANEL's graphical child frame to ETAF's shared pool."
+  (when-let* ((frame (aaron-ui-float--panel-frame panel))
+              ((frame-live-p frame)))
+    (let ((parent (aaron-ui-float--panel-parent panel)))
+      (when (eq frame (selected-frame))
+        (aaron-ui-float--focus-parent panel))
+      (funcall (plist-get etaf-pip-frame-backend :park) frame parent nil))
+    (setf (aaron-ui-float--panel-frame panel) nil)))
+
+(defun aaron-ui-float--show-frame (panel parent width height)
+  "Show PANEL with the shared ETAF child-frame host on PARENT."
+  (require 'etaf-posframe)
+  (let ((frame (aaron-ui-float-panel-frame panel))
+        (buffer (aaron-ui-float--panel-buffer panel)))
+    (unless frame
+      (let* ((pixel-width (* width (frame-char-width parent)))
+             (pixel-height (* height (frame-char-height parent)))
+             (position (aaron-ui-float--panel-position panel))
+             (geo (list :frame-px-w pixel-width :frame-px-h pixel-height
+                        :left (or (car-safe position)
+                                  (max 0 (/ (- (frame-pixel-width parent) pixel-width) 2)))
+                        :top (or (cdr-safe position)
+                                 (max 0 (/ (- (frame-pixel-height parent) pixel-height) 2))))))
+        (setq frame (funcall (plist-get etaf-pip-frame-backend :acquire)
+                             parent geo (aaron-ui-color 'bg-base) (aaron-ui-color 'fg-main)))
+        (unless (frame-live-p frame) (error "ETAF did not return a live child frame"))
+        (setf (aaron-ui-float--panel-frame panel) frame
+              (aaron-ui-float--panel-parent panel) parent)
+        (let ((window (frame-root-window frame)))
+          (set-window-dedicated-p window nil)
+          (set-window-parameter window 'header-line-format
+                                (unless (aaron-ui-float--panel-chrome panel) 'none))
+          (set-window-parameter window 'mode-line-format 'none)
+          (set-window-buffer window buffer)
+          (set-window-fringes window (aaron-ui-float--panel-fringe-width panel)
+                              (aaron-ui-float--panel-fringe-width panel))
+          (set-window-dedicated-p window t)
+          (set-window-point window (with-current-buffer buffer (point)))))
+      (set-frame-parameter frame 'no-accept-focus (not (aaron-ui-float--panel-focusable panel)))
+      (set-frame-parameter frame 'cursor-type (unless (aaron-ui-float--panel-owned panel) 'bar))
+      (funcall (plist-get etaf-pip-frame-backend :paint-border)
+               frame (aaron-ui-color 'border-subtle)))
+    (unless (frame-visible-p frame) (make-frame-visible frame))
+    (aaron-ui-float--refit panel)
+    (when (aaron-ui-float--panel-focusable panel)
+      (select-frame frame)
+      (funcall (plist-get etaf-pip-frame-backend :focus) frame))
+    frame))
 
 (defun aaron-ui-float--dimension (value parent axis)
   "Convert VALUE to columns or rows of PARENT along AXIS."
@@ -140,7 +197,10 @@
   "Restore input focus after PANEL loses visibility."
   (let ((parent (aaron-ui-float--panel-parent panel)))
     (when (frame-live-p parent)
-      (select-frame-set-input-focus parent))))
+      (funcall (or (and (boundp 'etaf-pip-frame-backend)
+                        (plist-get etaf-pip-frame-backend :focus))
+                   #'select-frame-set-input-focus)
+               parent))))
 
 (defun aaron-ui-float-content-window (panel)
   "Return the window showing PANEL's own content, independent of focus."
@@ -186,9 +246,10 @@ is the preview window's dismissal command.  No buffer is owned or copied."
   (let ((panel (or panel aaron-ui-float--current)))
     (when (aaron-ui-float-live-p panel)
       (aaron-ui-float--remember panel)
-      (posframe-hide (aaron-ui-float--panel-buffer panel))
       (aaron-ui-float-clear-preview panel)
-      (aaron-ui-float--focus-parent panel)
+      (when-let* ((frame (aaron-ui-float-panel-frame panel)))
+        (when (eq frame (selected-frame)) (aaron-ui-float--focus-parent panel))
+        (make-frame-invisible frame t))
       (when-let* ((callback (aaron-ui-float--panel-on-hide panel)))
         (condition-case err (funcall callback panel)
           (error (message "Aaron float hide callback: %s"
@@ -215,7 +276,6 @@ An owned ETAF View is unmounted.  A caller's buffer is killed only when its
             ;; the panel and its buffer stay together.
             (progn (kill-buffer buffer) (not (buffer-live-p buffer)))
           (aaron-ui-float--remember panel)
-          (ignore-errors (posframe-hide buffer))
           (aaron-ui-float-clear-preview panel)
           (setq aaron-ui-float--panels (delq panel aaron-ui-float--panels))
           (unless aaron-ui-float--panels
@@ -230,9 +290,8 @@ An owned ETAF View is unmounted.  A caller's buffer is killed only when its
                      (fboundp 'etaf-runtime-for-buffer))
             (when-let* ((runtime (etaf-runtime-for-buffer buffer)))
               (ignore-errors (etaf-unmount runtime))))
-          ;; EGFX releases its native surface while the child frame is live.
-          (ignore-errors (posframe-delete-frame buffer))
-          (aaron-ui-float--focus-parent panel)
+          ;; Release EGFX before making its frame available to another View.
+          (aaron-ui-float--park-frame panel)
           (when-let* ((callback (aaron-ui-float--panel-on-close panel)))
             (condition-case err (funcall callback panel)
               (error (message "Aaron float close callback: %s"
@@ -293,10 +352,11 @@ An owned ETAF View is unmounted.  A caller's buffer is killed only when its
 OPTIONS: :key, :title, :width, :height, :actions (label . function),
 :green-left and :green-right override the green light's mouse actions;
 :kill-on-close, :on-close, :on-hide, :owned.  Width and height are character
-counts or (fraction N).  Return a panel; hidden panels can be shown again.
+counts or (fraction N).  :position gives a parent-relative pixel pair.
+:focusable and :chrome default to t.  :fringe-width is in pixels.
+Return a panel; hidden panels can be shown again.
 This GUI-only API does not change the parent frame's window layout."
-  (unless (and (buffer-live-p buffer) (display-graphic-p)
-               (posframe-workable-p))
+  (unless (and (buffer-live-p buffer) (aaron-ui-float-available-p))
     (user-error "Aaron UI floating surfaces require a live buffer and GUI"))
   (let* ((parent (aaron-ui-float--parent (selected-frame)))
          (key (plist-get options :key))
@@ -316,6 +376,11 @@ This GUI-only API does not change the parent frame's window layout."
                    :height (plist-get options :height)
                    :actions (plist-get options :actions)
                    :owned (plist-get options :owned)
+                   :focusable (if (plist-member options :focusable)
+                                  (plist-get options :focusable) t)
+                   :chrome (if (plist-member options :chrome)
+                               (plist-get options :chrome) t)
+                   :fringe-width (or (plist-get options :fringe-width) 0)
                    :kill-on-close (plist-get options :kill-on-close)
                    :on-close (plist-get options :on-close)
                    :on-hide (plist-get options :on-hide)
@@ -326,11 +391,9 @@ This GUI-only API does not change the parent frame's window layout."
     ;; the display frame; keep the buffer, runtime and user state alive.
     (when-let* ((old-frame (aaron-ui-float-panel-frame panel))
                 ((not (eq (frame-parent old-frame) parent))))
-      (posframe-hide buffer)
       (aaron-ui-float-clear-preview panel)
-      (posframe-delete-frame buffer)
-      (setf (aaron-ui-float--panel-frame panel) nil
-            (aaron-ui-float--panel-position panel) nil
+      (aaron-ui-float--park-frame panel)
+      (setf (aaron-ui-float--panel-position panel) nil
             (aaron-ui-float--panel-size panel) nil))
     (when (and previous (not (eq previous panel)))
       (aaron-ui-float-close previous))
@@ -348,44 +411,27 @@ This GUI-only API does not change the parent frame's window layout."
       (push panel aaron-ui-float--panels))
     (when (aaron-ui-float-visible-p panel)
       (aaron-ui-float--remember panel))
-    (let* ((posframe-mouse-banish-function #'ignore)
-           (size (aaron-ui-float--panel-size panel))
+    (when-let* ((position (plist-get options :position)))
+      (setf (aaron-ui-float--panel-position panel) position
+            (aaron-ui-float--panel-size panel) nil
+            (aaron-ui-float--panel-width panel) (plist-get options :width)
+            (aaron-ui-float--panel-height panel) (plist-get options :height)))
+    (let* ((size (aaron-ui-float--panel-size panel))
            (width (or (car-safe size)
                       (aaron-ui-float--dimension
                        (aaron-ui-float--panel-width panel) parent 'width)))
            (height (or (cdr-safe size)
                        (aaron-ui-float--dimension
-                        (aaron-ui-float--panel-height panel) parent 'height)))
-           (position (aaron-ui-float--panel-position panel))
-           frame)
+                       (aaron-ui-float--panel-height panel) parent 'height))))
       (condition-case err
           (progn
-            (setq frame
-                  (with-selected-frame parent
-                    (posframe-show
-                     buffer :position 1 :poshandler
-                     (if position
-                         (lambda (_info) position)
-                       #'posframe-poshandler-frame-center)
-                     :width width :height height
-                     :window-point (with-current-buffer buffer (point))
-                     :respect-header-line t :respect-mode-line nil
-                     :left-fringe 0 :right-fringe 0
-                     :internal-border-width 2
-                     :border-width 1
-                     :border-color (aaron-ui-color 'border-subtle)
-                     :accept-focus t
-                     :cursor (unless (aaron-ui-float--panel-owned panel) 'bar)
-                     :override-parameters '((drag-with-header-line . t)
-                                            (horizontal-scroll-bars . nil)
-                                            (vertical-scroll-bars . nil)))))
-            (unless (frame-live-p frame)
-              (error "Posframe did not return a live frame"))
-            (setf (aaron-ui-float--panel-frame panel) frame
-                  (aaron-ui-float--panel-parent panel) parent)
-            (aaron-ui-float--refit panel)
-            (select-frame frame)
-            (select-frame-set-input-focus frame)
+            (when-let* ((position (plist-get options :position))
+                        (frame (aaron-ui-float-panel-frame panel)))
+              (unless (equal (frame-position frame) position)
+                (set-frame-position frame (car position) (cdr position)))
+              (unless (and (= (frame-width frame) width) (= (frame-height frame) height))
+                (set-frame-size frame width height)))
+            (aaron-ui-float--show-frame panel parent width height)
             panel)
         (error
          (aaron-ui-float-close panel t)

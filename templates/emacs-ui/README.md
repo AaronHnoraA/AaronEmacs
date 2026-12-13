@@ -26,6 +26,14 @@ macOS 通过 EGFX 官方归档安装 `egfx`，在 Emacs 中运行
 编辑区域时验证中英文输入、选择和撤销。
 [UI 开发规范](../../docs/design/elegant-ui.md#渲染后端与公共-api)
 
+## 浮窗
+
+`M-x aaron-ui-etaf-preview` 使用共享 ETAF Posframe 宿主。应用可以用
+`aaron-ui-etaf-show-panel` 打开同一 View，关闭后由宿主释放 Runtime。
+把跨打开和关闭保留的状态放在业务模块。已有交互 Buffer 用
+`aaron-ui-float-show`，按应用选择隐藏时保留 Buffer、关闭时释放。
+[ETAF 浮窗 API](https://etaf.top/posframe-panels/)
+
 ## 主题与控件
 
 原生文本与 `display` 字符串用 `aaron-ui-surface-face`，ETAF 用

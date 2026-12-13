@@ -54,7 +54,7 @@
     (unwind-protect
         (cl-letf (((symbol-function 'display-graphic-p)
                    (lambda (&rest _) t))
-                  ((symbol-function 'posframe-workable-p) (lambda () t))
+                  ((symbol-function 'aaron-ui-float-available-p) (lambda () t))
                   ((symbol-function 'aaron-ui-float-show)
                    (lambda (item &rest options)
                      (setq shown (cons item options))))

@@ -221,6 +221,7 @@ height in pixels."
 (use-package etaf :ensure t :defer t)
 (use-package etaf-ui :ensure t :defer t)
 (use-package etaf-doc :ensure t :defer t)
+(use-package etaf-posframe :ensure t :defer t)
 (use-package egfx :ensure t :defer t)
 (autoload 'aaron-ui-etaf--default-renderer "aaron-ui-etaf")
 (with-eval-after-load 'etaf

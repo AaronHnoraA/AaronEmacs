@@ -438,7 +438,7 @@
             (setq-local aaron-ui-float--current panel)
             (cl-letf (((symbol-function 'etaf-runtime-for-buffer) (lambda (&rest _) 'runtime))
                       ((symbol-function 'etaf-runtime-refit) (lambda (_ width &rest _) (setq fit-width width)))
-                      ((symbol-function 'posframe-hide) #'ignore)
+                      ((symbol-function 'make-frame-invisible) #'ignore)
                       ((symbol-function 'select-frame-set-input-focus) #'ignore))
               (setq preview (aaron-ui-float-preview-buffer panel agent :sidebar-width 28))
               (select-window preview)

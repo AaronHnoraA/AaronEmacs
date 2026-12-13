@@ -20,6 +20,62 @@
                              :renderer)
                   'text)))))
 
+(ert-deftest aaron-ui-etaf-managed-panel-uses-metal-and-releases-runtime ()
+  "The shared ETAF panel is interactive on Metal and owns its Runtime."
+  (skip-unless (and (display-graphic-p)
+                    (require 'etaf-gpu nil t)
+                    (etaf-gpu-available-p)))
+  (let* ((before (aaron-ui-float--parent (selected-frame)))
+         (state (etaf-ref "Open"))
+         (panel (aaron-ui-etaf-show-panel
+                 (etaf-view (etaf-button :ref 'test-action
+                                         :label state
+                                         :on-press (lambda () (etaf-set-value state "Updated"))))
+                 :key 'aaron-panel-ert :width 36 :height 8 :fill-height t
+                 :title "Aaron test" :focusable t))
+         (frame (etaf-posframe-panel-frame panel))
+         (buffer (window-buffer (frame-root-window frame)))
+         (runtime (etaf-runtime-for-buffer buffer)))
+    (unwind-protect
+        (progn
+          (should (eq (frame-parent frame) before))
+          (should (plist-get (etaf-gpu-info buffer) :active))
+          (should (eq (plist-get (etaf-gpu-info buffer) :backend) 'gpu))
+          (etaf-focus runtime 'test-action)
+          (etaf-activate runtime)
+          (should (equal (etaf-value state) "Updated")))
+      (etaf-posframe-hide panel))
+    (should-not (etaf-posframe-live-p panel))
+    (should-not (etaf-runtime-mounted-p runtime))
+    (should-not (buffer-live-p buffer))))
+
+(ert-deftest aaron-ui-float-borrows-the-etaf-frame-pool-without-moving-focus ()
+  "An anchored buffer preview uses ETAF's frame lifecycle."
+  (skip-unless (aaron-ui-float-available-p))
+  (let* ((origin (frame-selected-window (aaron-ui-float--parent (selected-frame))))
+         (buffer (generate-new-buffer " *Aaron passive preview test*"))
+         panel frame)
+    (unwind-protect
+        (with-selected-window origin
+          (setq panel (aaron-ui-float-show buffer :position '(8 . 12)
+                                           :width 24 :height 5 :focusable nil :chrome nil)
+                frame (aaron-ui-float-panel-frame panel))
+          (should (eq (selected-window) origin))
+          (should (eq (frame-parent frame) (window-frame origin)))
+          (should (eq (window-buffer (aaron-ui-float-content-window panel)) buffer))
+          (aaron-ui-float-hide panel)
+          (should-not (aaron-ui-float-visible-p panel))
+          (should (eq (aaron-ui-float-reopen panel) panel))
+          (should (eq (aaron-ui-float-panel-frame panel) frame))
+          (should (eq (selected-window) origin))
+          (should (aaron-ui-float-close panel))
+          (should (buffer-live-p buffer))
+          (should (frame-live-p frame))
+          (should-not (frame-visible-p frame))
+          (should-not (get-buffer-window buffer t)))
+      (when (aaron-ui-float-live-p panel) (aaron-ui-float-close panel t))
+      (kill-buffer buffer))))
+
 (ert-deftest aaron-ui-docs-metal-floating-links-survive-resize ()
   "A dedicated Metal child window can refit and activate Markdown links."
   (skip-unless (and (display-graphic-p)
@@ -388,22 +444,16 @@
 (ert-deftest aaron-ui-float-hide-keeps-buffer-close-obeys-owner ()
   "The generic host separates hiding from ending a caller's buffer."
   (let ((buffer (generate-new-buffer " *Aaron Float Lifecycle*"))
-        panel shown-args)
+        panel shown)
     (unwind-protect
-        (cl-letf (((symbol-function 'display-graphic-p) (lambda (&optional _) t))
-                  ((symbol-function 'posframe-workable-p) (lambda () t))
-                  ((symbol-function 'posframe-show)
-                   (lambda (&rest args)
-                     (setq shown-args args)
-                     (selected-frame)))
-                  ((symbol-function 'posframe-hide) (lambda (&rest _) nil))
-                  ((symbol-function 'posframe-delete-frame) (lambda (&rest _) nil))
+        (cl-letf (((symbol-function 'aaron-ui-float-available-p) (lambda () t))
+                  ((symbol-function 'aaron-ui-float--show-frame)
+                   (lambda (value _parent _width _height) (setq shown value)))
                   ((symbol-function 'select-frame-set-input-focus)
                    (lambda (&rest _) nil)))
           (setq panel (aaron-ui-float-show
                        buffer :title "Lifecycle" :kill-on-close t))
-          (should (eq (plist-get (cdr shown-args) :cursor) 'bar))
-          (should (eql (plist-get (cdr shown-args) :position) 1))
+          (should (eq shown panel))
           (should (aaron-ui-float-live-p panel))
           (should (aaron-ui-float-hide panel))
           (should (buffer-live-p buffer))
