@@ -1,9 +1,8 @@
 ;;; +agent-render.el --- Bounded hidden agent rendering -*- lexical-binding: t; -*-
 
 ;;; Commentary:
-;; Optional Emacs integration, not a patch to agent-shell.  The only upstream
-;; contracts are the :state keyword on --update-fragment/--update-text and the
-;; state's :buffer.  Keep the contract tests when upgrading package-vc.
+;; Keep raw output in Agent Shell and let the presentation paint its prose.
+;; The adapter uses Agent Shell's state, fragment and Markdown render contracts.
 ;; Transport, events, permissions and process lifetime are never intercepted.
 
 ;;; Code:
@@ -24,6 +23,77 @@ Managed sessions use a buffer-local `visible' policy."
 (defvar-local +agent-render--tail nil)
 (defvar-local +agent-render--bytes 0)
 (defvar +agent-render--replaying nil)
+(defvar-local +agent-render--projected-prose nil
+  "Non-nil while ETAF owns the rendering of this session's agent replies.")
+
+(defun +agent-render--markdown (original &rest arguments)
+  "Preserve source Markdown for replies painted by the ETAF conversation."
+  (if (and +agent-render--projected-prose
+           (eq (get-text-property (point-min) 'agent-shell-ui-section) 'body)
+           (when-let* ((state (get-text-property (point-min) 'agent-shell-ui-state))
+                       (id (map-elt state :qualified-id)))
+             (string-suffix-p "-agent_message_chunk" id))
+           (not (get-buffer-window (current-buffer) t)))
+      (when-let* ((start (text-property-not-all (point-min) (point-max)
+                                                '+agent-render-source t)))
+        (with-silent-modifications
+          (put-text-property start (point-max) '+agent-render-source t)))
+    (when (text-property-any (point-min) (point-max) '+agent-render-source t)
+      (with-silent-modifications
+        (remove-text-properties (point-min) (point-max) '(+agent-render-source nil))))
+    (apply original arguments)))
+
+(defun +agent-render--with-styled-copy (function beg end)
+  "Call FUNCTION on a scratch copy of BEG through END with native Markdown styling."
+  (let* ((start (if (and (> beg (point-min)) (get-text-property beg '+agent-render-source)
+                         (get-text-property (1- beg) '+agent-render-source))
+                    (previous-single-property-change beg '+agent-render-source nil (point-min))
+                  beg))
+         (finish (if (get-text-property end '+agent-render-source)
+                     (next-single-property-change end '+agent-render-source nil (point-max))
+                   end))
+         (source (buffer-substring start finish))
+         (chrome (seq-filter (lambda (overlay) (overlay-get overlay 'agent-shell-chat--tag))
+                             (overlays-in start finish)))
+         (origin-state agent-shell--state))
+    (with-temp-buffer
+      (let ((agent-shell--state origin-state)
+            (+agent-render--projected-prose nil)
+            (inhibit-read-only t))
+        (insert source)
+        (dolist (overlay chrome)
+          (let ((copy (make-overlay (1+ (- (max start (overlay-start overlay)) start))
+                                    (1+ (- (min finish (overlay-end overlay)) start)))))
+            (cl-loop for (k v) on (overlay-properties overlay) by #'cddr
+                     do (overlay-put copy k v))))
+        (let ((first (copy-marker (1+ (- beg start))))
+              (last (copy-marker (1+ (- end start)) t))
+              match)
+          (goto-char (point-min))
+          (while (setq match (text-property-search-forward '+agent-render-source t #'eq))
+            (save-restriction
+              (narrow-to-region (prop-match-beginning match) (prop-match-end match))
+              (agent-shell--render-markdown :complete t :render-images nil
+                                            :external-renderers nil :highlight-blocks nil)
+              (goto-char (point-max))))
+          (funcall function (marker-position first) (marker-position last)))))))
+
+(defun +agent-render--copy-markdown (original beg end)
+  "Preserve native transcript heading nesting in the copied Markdown."
+  (if (text-property-any beg end '+agent-render-source t)
+      (+agent-render--with-styled-copy original beg end)
+    (funcall original beg end)))
+
+(defun +agent-render--copy-output (original &rest arguments)
+  "Preserve the native command for copying rendered output."
+  (let* ((filter filter-buffer-substring-function)
+         (filter-buffer-substring-function
+          (lambda (beg end delete)
+            (if (and (not delete) (text-property-any beg end '+agent-render-source t))
+                (+agent-render--with-styled-copy
+                 (lambda (start finish) (funcall filter start finish nil)) beg end)
+              (funcall filter beg end delete)))))
+    (apply original arguments)))
 
 (defun +agent-render--dispatch (original arguments)
   "Render ORIGINAL with ARGUMENTS, or enqueue it in bounded O(1) FIFO storage."
@@ -89,9 +159,15 @@ Disabling flushes queued output and leaves normal upstream behavior."
       (progn
         (advice-add 'agent-shell--update-fragment :around #'+agent-render--fragment)
         (advice-add 'agent-shell--update-text :around #'+agent-render--text)
+        (advice-add 'agent-shell--render-markdown :around #'+agent-render--markdown)
+        (advice-add 'agent-shell--buffer-markdown-substring :around #'+agent-render--copy-markdown)
+        (advice-add 'agent-shell-copy-last-output :around #'+agent-render--copy-output)
         (add-hook 'window-buffer-change-functions #'+agent-render--visible))
     (advice-remove 'agent-shell--update-fragment #'+agent-render--fragment)
     (advice-remove 'agent-shell--update-text #'+agent-render--text)
+    (advice-remove 'agent-shell--render-markdown #'+agent-render--markdown)
+    (advice-remove 'agent-shell--buffer-markdown-substring #'+agent-render--copy-markdown)
+    (advice-remove 'agent-shell-copy-last-output #'+agent-render--copy-output)
     (remove-hook 'window-buffer-change-functions #'+agent-render--visible)
     (dolist (buffer (buffer-list))
       (when (buffer-local-value '+agent-render--pending buffer) (+agent-render-flush buffer)))))

@@ -126,6 +126,7 @@ popup / dock / embedded 类型返回，Portal 保留用户调整后的高度。
 会话抬头用单行文本与细分隔线，显示项目与连接信息。用户消息用细边线和
 `Me` 标识，输入以独立的 `❯` 标出，保留原生多行编辑。角色和提示使用 Aaron
 的语义色，正文保持正文字体，思考和摘要降低对比度。
+草稿编辑区从一行开始，最高占窗高的 30％。长草稿在区内滚动，编辑时保持光标可见。
 工具的完成、运行和失败分别使用语义色，Wave、Dragon、Lotus 切换后同步更新。
 输入区的操作行显示当前 `Cmd-RET`／`Cmd-S-RET` 的真实提交路径，有队列时显示数量和
 挂起数，按钮和 `/queue` 都打开同一队列。连接中和 client 退出分别显示明确提示。
@@ -703,9 +704,10 @@ list/load/resume/fork/steer 能力。Noema 通过显式钩子补充业务 ID、
 `agent-shell`、项目 Agent dock、Portal、管理器预览和协作面板的 Pi 都打开同一套
 ETAF 聊天界面。macOS 图形窗口默认使用 EGFX Metal，终端使用 ETAF 的文本渲染。
 标题栏沿用 Agent Shell 的单行 `Agent ➤ 模型 ➤ 推理强度 ➤ 模式 ➤ 目录`，可点击
-切换会话、模型、推理强度和模式，窄窗省略部分字段。启动区可展开原有初始化记录，
-新建 Codex 或 Claude 会话时显示它们在 Agent Shell 中的开场图案。消息正文用 ETAF Doc，工具结果
-与差异展开后按页浏览，审批和问答用 ETAF 交互组件，文件链接按会话的工作目录
+切换会话、模型、推理强度和模式，窄窗省略部分字段。新建 Codex 或 Claude 会话时显示它们
+在 Agent Shell 中的开场图案。展开启动记录时切换到可独立滚动的日志。消息正文用 ETAF Doc，
+表格根据窗格宽度排版，工具结果与差异展开后按页浏览。审批和问答用 ETAF 交互组件，
+文件链接按会话的工作目录
 和 Remote 路由解析。History 在当前视图分页读取会话记录，`/` 查找文字，
 `n` / `p` 在结果之间移动，未搜索时按消息和可操作控件导航。`C-c C-e` 回输入。
 重新连接后会话恢复事件会重建最近一页。
@@ -734,13 +736,16 @@ Agent Shell 与现有 ACP 层。外层 ETAF 负责消息、工具状态、导航
   本地渲染层已有按可见性延后发布和按 buffer 计量的待渲染上限，
   由 `+agent-render-policy` 和 `+agent-render-cache-max-bytes` 控制。
   [Markdown 渲染器](../../site-lisp/agent-shell/agent-shell-markdown.el) · [会话事件与刷新](../../site-lisp/agent-shell/agent-shell.el) · [本地延后发布](../../lisp/tools/agent/render.el)
-- 流式合并发布间隔为 40 ms。固定前缀保留为独立显示块，流式尾部约 4 Ki 字符，
-  回合或消息收尾用 ETAF Doc 一次解析完整正文，确保跨段落的引用、围栏和表格
-  读法一致。`etaf-md` 的 Markdown 块边界和依赖范围可继续用来改进流式格式化。
+- 流式合并发布间隔为 40 ms。界面保留最近四块已发布文本和约 4 Ki 字符的流式尾部。
+  收尾用 ETAF Doc 一次解析完整正文，并把正文和回合状态一起发布。跨段落的引用、
+  围栏和表格仍按整条消息解析。ETAF 接管回复时，隐藏执行 buffer 保留原始 Markdown
+  和 Agent Shell 的片段属性。复制可见文本和导出历史时，按选取范围临时恢复原有样式。
   [ETAF Markdown 架构](https://github.com/emacs-taf/etaf-md/blob/d804e772d793044c9fbfabe67532d6b488d2eb4a/docs/architecture.md) · [源码对照](../works/markdown-detail/etaf-md.md)
 - 以窗口可见范围限制布局和发布成本。缩放、主题变化和宽度变化只失效依赖
   这些参数的布局。不同窗口各自保存滚动位置，跟随输出只影响原先跟随的窗口。
-  工具结果在原会话中展开，长结果每次展示一页，图片由用户主动加载。
+  超过 24 个 Markdown 块的回复按每页最多 12 块显示，最新回复打开末页，较早回复
+  可从会话内展开。分页状态随窗格保存，完整回复可通过原命令复制。工具结果在原会话
+  中展开，长结果每次展示一页，图片由用户主动加载。
 
 ### 内存与退出
 

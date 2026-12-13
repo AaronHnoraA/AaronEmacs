@@ -18,7 +18,7 @@
   response replied plan tools timer subscription logo)
 
 (cl-defstruct +agent-gpu-chat-entry
-  id title body kind status detail chunks stream source)
+  id title body kind status detail chunks stream source published)
 
 (defvar-local +agent-gpu-chat--session nil)
 (defvar-local +agent-gpu-chat--history nil)
@@ -26,8 +26,14 @@
 (defvar-local +agent-gpu-chat--prompt-history nil)
 (defconst +agent-gpu-chat--history-page-size 24000)
 (defconst +agent-gpu-chat--stream-block-size 4096)
+(defconst +agent-gpu-chat--markdown-page-blocks 12
+  "Number of top-level Markdown blocks in each page of a long reply.")
 (defvar +agent-gpu-chat--views nil)
 (defvar +agent-gpu-chat--split-timer nil)
+(defvar +agent-gpu-chat--composer-caret-states (make-hash-table :test 'eq :weakness 'key)
+  "Last revealed editor states, keyed by their live ETAF input sessions.")
+(defvar +agent-gpu-chat--draft-row-cache (make-hash-table :test 'eq :weakness 'key)
+  "Value offsets keyed by Ebox's array of painted rows.")
 
 (define-minor-mode +agent-gpu-chat-mode
   "Expose Agent Shell commands in this ETAF conversation.")
@@ -73,15 +79,24 @@
 (etaf-input-edit-command-add '+agent-gpu-chat--paste)
 (etaf-input-edit-command-add '+agent-gpu-chat--yank)
 
+(defun +agent-gpu-chat--new-entry (title body kind status)
+  "Create an entry with TITLE, BODY, KIND and STATUS."
+  (make-+agent-gpu-chat-entry :id (gensym "chat-entry-")
+                             :title title :body (etaf-ref body)
+                             :kind kind :status (and status (etaf-ref status))))
+
+(defun +agent-gpu-chat--publish (chat entry)
+  "Add ENTRY to CHAT's view once."
+  (unless (+agent-gpu-chat-entry-published entry)
+    (let* ((ref (+agent-gpu-chat-entries chat))
+           (entries (etaf-value ref)))
+      (setf (+agent-gpu-chat-entry-published entry) t)
+      (etaf-set-value ref (append (last entries 95) (list entry)))))
+  entry)
+
 (defun +agent-gpu-chat--append (chat title body &optional kind status)
   "Add an entry to CHAT and return it."
-  (let* ((entry (make-+agent-gpu-chat-entry :id (gensym "chat-entry-")
-                                          :title title :body (etaf-ref body)
-                                          :kind kind :status (and status (etaf-ref status))))
-         (entries (etaf-value (+agent-gpu-chat-entries chat))))
-    (etaf-set-value (+agent-gpu-chat-entries chat)
-                    (append (last entries 95) (list entry)))
-    entry))
+  (+agent-gpu-chat--publish chat (+agent-gpu-chat--new-entry title body kind status)))
 
 (defun +agent-gpu-chat--flush (chat)
   "Publish pending stream chunks for CHAT's current response."
@@ -91,40 +106,44 @@
   (when-let* ((entry (+agent-gpu-chat-response chat))
               (chunks (+agent-gpu-chat-entry-chunks entry))
               (body (+agent-gpu-chat-entry-body entry)))
-    (let ((text (concat (etaf-value body) (mapconcat #'identity (nreverse chunks))))
-          (stream (+agent-gpu-chat-entry-stream entry)))
-      (if (not stream)
-          (etaf-set-value body text)
-        (let ((start 0)
-              completed)
-          (while (>= (- (length text) start) +agent-gpu-chat--stream-block-size)
-            (let* ((limit (+ start +agent-gpu-chat--stream-block-size))
-                   (boundary (string-match "\n\n" (substring text limit (min (+ limit 512) (length text)))))
-                   (end (if boundary (+ limit boundary 2) limit))
-                   (block (substring text start end)))
-              (push block (+agent-gpu-chat-entry-source entry))
-              (push (cons (gensym "stream-") block) completed)
-              (setq start end)))
-          (when completed
-            (etaf-set-value stream (append (etaf-value stream) (nreverse completed))))
-          (etaf-set-value body (substring text start)))))
-    (setf (+agent-gpu-chat-entry-chunks entry) nil)))
+    (etaf-batch
+      (let ((text (concat (etaf-value body) (mapconcat #'identity (nreverse chunks))))
+            (stream (+agent-gpu-chat-entry-stream entry)))
+        (if (not stream)
+            (etaf-set-value body text)
+          (let ((start 0)
+                completed)
+            (while (>= (- (length text) start) +agent-gpu-chat--stream-block-size)
+              (let* ((limit (+ start +agent-gpu-chat--stream-block-size))
+                     (boundary (string-match "\n\n" (substring text limit (min (+ limit 512) (length text)))))
+                     (end (if boundary (+ limit boundary 2) limit))
+                     (block (substring text start end)))
+                (push block (+agent-gpu-chat-entry-source entry))
+                (push (cons (gensym "stream-") block) completed)
+                (setq start end)))
+            (when completed
+              (etaf-set-value stream
+                              (last (append (etaf-value stream) (nreverse completed)) 4)))
+            (etaf-set-value body (substring text start)))))
+      (setf (+agent-gpu-chat-entry-chunks entry) nil)
+      (+agent-gpu-chat--publish chat entry))))
 
 (defun +agent-gpu-chat--seal (chat)
   "Parse only CHAT's completed response as Markdown."
-  (+agent-gpu-chat--flush chat)
-  (when-let* ((entry (+agent-gpu-chat-response chat))
-              (body (+agent-gpu-chat-entry-body entry)))
-    (setf (+agent-gpu-chat-response chat) nil)
-    (when (eq (+agent-gpu-chat-entry-kind entry) 'message)
-      (let* ((stream (+agent-gpu-chat-entry-stream entry))
-             (parts (nreverse (+agent-gpu-chat-entry-source entry)))
-             (text (concat (mapconcat #'identity parts) (etaf-value body))))
-        (etaf-set-value body (etaf-doc-markdown-parse text))
-        (etaf-set-value stream nil)
-        (setf (+agent-gpu-chat-entry-source entry) nil)))
-    (when-let* ((status (+agent-gpu-chat-entry-status entry)))
-      (etaf-set-value status "completed"))))
+  (etaf-batch
+    (+agent-gpu-chat--flush chat)
+    (when-let* ((entry (+agent-gpu-chat-response chat))
+                (body (+agent-gpu-chat-entry-body entry)))
+      (setf (+agent-gpu-chat-response chat) nil)
+      (when (eq (+agent-gpu-chat-entry-kind entry) 'message)
+        (let* ((stream (+agent-gpu-chat-entry-stream entry))
+               (parts (nreverse (+agent-gpu-chat-entry-source entry)))
+               (text (concat (mapconcat #'identity parts) (etaf-value body))))
+          (etaf-set-value body (etaf-doc-markdown-parse text))
+          (etaf-set-value stream nil)
+          (setf (+agent-gpu-chat-entry-source entry) nil)))
+      (when-let* ((status (+agent-gpu-chat-entry-status entry)))
+        (etaf-set-value status "completed")))))
 
 (defun +agent-gpu-chat--receive (chat chunk &optional thought new-message)
   "Coalesce CHUNK into CHAT's current response."
@@ -132,8 +151,8 @@
     (when new-message (+agent-gpu-chat--seal chat))
     (let ((entry (or (+agent-gpu-chat-response chat)
                      (setf (+agent-gpu-chat-response chat)
-                           (+agent-gpu-chat--append
-                            chat (if thought "Thinking" (unless (+agent-gpu-chat-replied chat) "Agent"))
+                           (+agent-gpu-chat--new-entry
+                            (if thought "Thinking" (unless (+agent-gpu-chat-replied chat) "Agent"))
                             "" (if thought 'thought 'message) (and thought "in_progress"))))))
       (unless thought
         (setf (+agent-gpu-chat-replied chat) t)
@@ -415,6 +434,8 @@
                               :later (< end bottom) :markdown markdown
                               :match match :query query
                               :entry (make-+agent-gpu-chat-entry
+                                      :id (gensym "history-")
+                                      :kind 'message
                                       :body (etaf-ref (etaf-doc-markdown-parse markdown)))))))))
 
 (defun +agent-gpu-chat--transcript-end ()
@@ -452,9 +473,7 @@
     (setf (+agent-gpu-chat-response chat) nil)
     (etaf-set-value (+agent-gpu-chat-entries chat)
                     (unless (string-blank-p (plist-get (etaf-value page) :markdown))
-                      (let ((entry (plist-get (etaf-value page) :entry)))
-                        (setf (+agent-gpu-chat-entry-id entry) (gensym "history-"))
-                        (list entry))))))
+                      (list (plist-get (etaf-value page) :entry))))))
 
 (defun +agent-gpu-chat-focus (target)
   "Focus TARGET in the selected conversation presentation."
@@ -654,6 +673,126 @@
   (when (and (bound-and-true-p evil-local-mode) (fboundp 'evil-insert-state))
     (evil-insert-state)))
 
+(defun +agent-gpu-chat--draft-glyph-bounds (line)
+  "Return the first and last value-glyph indices in a painted LINE."
+  (let ((length (length line)))
+    (when-let* ((first (text-property-not-all 0 length 'ebox-offset nil line)))
+      (cons first
+            (1- (if (get-text-property (1- length) 'ebox-offset line)
+                    length
+                  (previous-single-property-change length 'ebox-offset line first)))))))
+
+(defun +agent-gpu-chat--draft-row-starts (paragraph session)
+  "Return the value offset at the start of each painted row in PARAGRAPH."
+  (let ((lines (ebox-para-lines paragraph)))
+    (or (gethash lines +agent-gpu-chat--draft-row-cache)
+        (let ((display (ebox--input-display session))
+              (starts (make-vector (length lines) 0))
+              (offset 0))
+          (cl-loop for line across lines
+                   for row from 0
+                   for bounds = (+agent-gpu-chat--draft-glyph-bounds line)
+                   do (when bounds (setq offset (get-text-property (car bounds) 'ebox-offset line)))
+                   do (aset starts row offset)
+                   do (when bounds (setq offset (1+ (get-text-property (cdr bounds) 'ebox-offset line))))
+                   do (when (and (< offset (length display)) (= (aref display offset) ?\n))
+                        (cl-incf offset)))
+          (puthash lines starts +agent-gpu-chat--draft-row-cache)))))
+
+(defun +agent-gpu-chat--caret-row (starts caret)
+  "Locate CARET among the value offsets STARTS."
+  (let ((first 0) (last (length starts)))
+    (while (< first last)
+      (let ((middle (/ (+ first last) 2)))
+        (if (<= (aref starts middle) caret)
+            (setq first (1+ middle))
+          (setq last middle))))
+    (max 0 (1- first))))
+
+(defun +agent-gpu-chat--reveal-caret (session &optional step)
+  "Reveal SESSION's caret, or the row one vertical STEP away."
+  (when-let* ((buffer (ebox-mount-buffer (ebox--input-session-mount session)))
+              ((buffer-live-p buffer))
+              ((buffer-local-value '+agent-view-session-buffer buffer))
+              (runtime (etaf-runtime-for-buffer buffer))
+              (scroller (etaf-runtime-host-node runtime 'composer-scroll))
+              ((ebox--scrollable-p scroller))
+              (paragraph (cdr (ebox--input-para (ebox-input-session-node session)))))
+    (let* ((geometry (ebox-node-layout scroller))
+           (height (ebox-geo-vh geometry))
+           (state (list (ebox--input-caret session) (ebox--input-session-value session)
+                        (ebox--input-session-preedit session) (ebox-para-w paragraph) height)))
+      ;; A wheel scroll may repaint without changing the input or its geometry.
+      ;; In that case keep the position the reader chose.
+      (when (or step (not (equal state (gethash session +agent-gpu-chat--composer-caret-states))))
+        (puthash session state +agent-gpu-chat--composer-caret-states)
+        (let* ((offset (ebox-node-scroll-offset scroller))
+               (relative (- (ebox--item-top-in-root paragraph)
+                            (ebox--item-top-in-root scroller)
+                            (ebox-geo-mt geometry) (ebox-geo-pt geometry)))
+               (starts (+agent-gpu-chat--draft-row-starts paragraph session))
+               (row (+ relative (+agent-gpu-chat--caret-row starts (ebox--input-display-caret session))
+                       (or step 0))))
+          (cond ((< row 0) (etaf-scroll-to runtime 'composer-scroll (+ offset row)))
+                ((>= row height)
+                 (etaf-scroll-to runtime 'composer-scroll (+ offset row 1 (- height))))))))))
+
+(defun +agent-gpu-chat--move-gpu-input-row (session paragraph step)
+  "Move the GPU draft caret one visual STEP in the retained PARAGRAPH."
+  (let* ((starts (+agent-gpu-chat--draft-row-starts paragraph session))
+         (caret (ebox--input-display-caret session))
+         (row (+agent-gpu-chat--caret-row starts caret))
+         (target (+ row step))
+         (lines (ebox-para-lines paragraph)))
+    (setf (ebox--input-session-vertical-p session) t)
+    (if (not (<= 0 target (1- (length lines))))
+        'boundary
+      (let* ((mount (ebox--input-session-mount session))
+             (ebox--measure-buffer (ebox-mount-buffer mount))
+             (paint (ebox-mount-paint-target mount))
+             (ebox--measure-override (plist-get paint :measure-fn))
+             (ebox--measure-tag (plist-get paint :metric-tag))
+             (line (aref lines row))
+             (bounds (+agent-gpu-chat--draft-glyph-bounds line))
+             (position (or (text-property-any 0 (length line) 'ebox-offset caret line)
+                           (if bounds (1+ (cdr bounds)) 0)))
+             (x (or (ebox--input-session-goal-x session)
+                    (ebox--part-width (substring line 0 position))))
+             (next (aref lines target))
+             (next-bounds (+agent-gpu-chat--draft-glyph-bounds next))
+             (offset
+              (if next-bounds
+                  (let ((index (max (car next-bounds) (car (ebox--px-cut next x 0 0)))))
+                    (if (> index (cdr next-bounds))
+                        (1+ (get-text-property (cdr next-bounds) 'ebox-offset next))
+                      (get-text-property index 'ebox-offset next)))
+                (aref starts target))))
+        (setf (ebox--input-session-goal-x session) x)
+        (with-current-buffer (ebox--input-session-shadow session)
+          (deactivate-mark)
+          (goto-char (1+ (ebox--input-value-offset session offset))))
+        (ebox--input-sync session)
+        'moved))))
+
+(defun +agent-gpu-chat--move-input-direction (original direction &optional runtime)
+  "Move the active chat composer in DIRECTION using its painted rows."
+  (if-let* ((step (pcase direction ('up -1) ('down 1)))
+            (runtime (or runtime (etaf-runtime-for-buffer (current-buffer))))
+            ((buffer-local-value '+agent-view-session-buffer (etaf-runtime-buffer runtime)))
+            (session (etaf-input-active-p runtime)))
+      (if-let* (((eq (plist-get (ebox-mount-paint-target (ebox--input-session-mount session)) :mode)
+                      'exclusive))
+                (paragraph (cdr (ebox--input-para (ebox-input-session-node session)))))
+          ;; EGFX does not write its painted glyphs to the Emacs buffer.
+          (+agent-gpu-chat--move-gpu-input-row session paragraph step)
+        (+agent-gpu-chat--reveal-caret session 0)
+        (+agent-gpu-chat--reveal-caret session step)
+        (funcall original direction runtime))
+    (funcall original direction runtime)))
+
+(advice-add 'ebox--input-place-point :before #'+agent-gpu-chat--reveal-caret)
+(advice-add 'etaf-input-move-direction :around #'+agent-gpu-chat--move-input-direction)
+
 (defun +agent-gpu-chat--sync-native-draft (result)
   "Reflect another caller's Agent Shell insertion RESULT in its ETAF composer."
   (when-let* ((buffer (map-elt result :buffer))
@@ -756,34 +895,79 @@
   "Keep a published stream prefix stable as the response grows."
   :render (etaf-view (text (expr body))))
 
-(etaf-define-component +agent-gpu-chat-message (&key chat entry)
+(defun +agent-gpu-chat--markdown-page-count (blocks)
+  "Count the render pages covering BLOCKS."
+  (max 1 (ceiling (length blocks) +agent-gpu-chat--markdown-page-blocks)))
+
+(defun +agent-gpu-chat--markdown-page (blocks page)
+  "Return zero-based PAGE of BLOCKS without reparsing Markdown."
+  (seq-take (nthcdr (* page +agent-gpu-chat--markdown-page-blocks) blocks)
+            +agent-gpu-chat--markdown-page-blocks))
+
+(defun +agent-gpu-chat--show-markdown-page (entry selection page)
+  "Show PAGE of ENTRY and reveal its start in the active transcript."
+  (let ((runtime (etaf-current-runtime))
+        (ref (+agent-gpu-chat-entry-id entry)))
+    (etaf-set-value selection (cons ref page))
+    (when (and runtime ref)
+      (etaf-next-tick
+       (lambda ()
+         (when (and (etaf-runtime-mounted-p runtime)
+                    (etaf-runtime-host-node runtime ref))
+           (etaf-scroll-into-view runtime ref 'start)))))))
+
+(etaf-define-component +agent-gpu-chat-message (&key chat entry selection recent history)
   "A conversation entry with stable identity and an independent body."
   :render
   (let* ((body (etaf-value (+agent-gpu-chat-entry-body entry)))
          (stream (+agent-gpu-chat-entry-stream entry))
          (title (+agent-gpu-chat-entry-title entry))
          (user (equal title "You"))
-         (markdown (and (consp body) (plist-get body :children))))
+         (markdown (and (consp body) (plist-get body :children)))
+         (pages (+agent-gpu-chat--markdown-page-count markdown))
+         (paged (> pages 2))
+         (selected (and paged (etaf-value selection)))
+         (page (cond ((not paged) nil)
+                     ((eq (car selected) (+agent-gpu-chat-entry-id entry)) (cdr selected))
+                     (history 0)
+                     (recent (1- pages))))
+         (blocks (if paged
+                     (and page (+agent-gpu-chat--markdown-page markdown page))
+                   markdown)))
     (etaf-view
      (column :ref (+agent-gpu-chat-entry-id entry) :tab-index -1
              :width 'stretch :item-gap '(lh 0.2) :padding '((lh 0.15) (ch 1.5))
              :border-left (when user (list '(px 2) 'solid (aaron-ui-color 'accent-teal)))
        (box :if title :font-weight 'bold :color (aaron-ui-color (if user 'accent-teal 'fg-muted))
          (text (expr (if user "Me" title))))
+       (etaf-button :if (and paged (not page)) :label "Read full reply"
+                    :variant 'ghost :on-press (lambda ()
+                                               (+agent-gpu-chat--show-markdown-page entry selection 0)))
        (expr (when stream
                (mapcar (lambda (block)
                          (etaf-view (+agent-gpu-chat-stream-block :key (car block) :body (cdr block))))
                        (etaf-value stream))))
-       (expr (if markdown
-                 (etaf-doc-markdown-view-blocks
-                  markdown (list :palette (aaron-ui-etaf-markdown-palette)
-                                 :features (plist-get body :features)
-                                 :heading-underline nil
-                                 :render-media (lambda (kind node _env)
-                                                 (+agent-gpu-chat--media chat kind node))
-                                 :code-link #'+agent-gpu-chat--source-reference
-                                 :open-link (lambda (url) (+agent-gpu-chat--open-link chat url))))
-               (etaf-view (text (expr (if (stringp body) body ""))))))))))
+       (expr (if blocks
+                 (let* ((cell (plist-get (etaf-display-metrics) :char-width))
+                        (columns (/ (or (car (etaf-viewport)) (* 94 cell)) cell)))
+                   (etaf-doc-markdown-view-blocks
+                    blocks (list :palette (aaron-ui-etaf-markdown-palette)
+                                   :width (max 8 (- (min 94 columns) 6))
+                                   :background (aaron-ui-color 'bg-base)
+                                   :features (plist-get body :features)
+                                   :heading-underline nil
+                                   :render-media (lambda (kind node _env)
+                                                   (+agent-gpu-chat--media chat kind node))
+                                   :code-link #'+agent-gpu-chat--source-reference
+                                   :open-link (lambda (url) (+agent-gpu-chat--open-link chat url)))))
+               (etaf-view (text (expr (if (stringp body) body ""))))))
+       (flex :if page :flex-flow '(row wrap) :gap '((lh 0) (ch 1))
+         (etaf-button :label "Earlier in reply" :variant 'ghost :disabled (zerop (or page 0))
+                      :on-press (lambda () (+agent-gpu-chat--show-markdown-page entry selection (1- page))))
+         (text :color (aaron-ui-color 'fg-muted)
+               (expr (when page (format "%d/%d" (1+ page) pages))))
+         (etaf-button :label "Later in reply" :variant 'ghost :disabled (eql page (1- pages))
+                      :on-press (lambda () (+agent-gpu-chat--show-markdown-page entry selection (1+ page)))))))))
 
 (etaf-define-component +agent-gpu-chat-output (&key body copy-label)
   "Read and copy arbitrarily long tool results in bounded pages."
@@ -887,12 +1071,12 @@
                              (list key (lambda () (+agent-gpu-chat--respond chat request option)))))
                          options)))
     (etaf-view
-     (column :width 'stretch :item-gap '(lh 0.35) :padding '((lh 0.3) (ch 1))
+     (column :width 'stretch :item-gap '(lh 0.2) :padding '((lh 0) (ch 1))
              :border-left (list '(px 2) 'solid (aaron-ui-color 'accent-yellow))
              :keys keys
-       (box :width 'stretch :wrap-mode 'word :color (aaron-ui-color 'accent-yellow)
-            :font-weight 'bold
-         (text (expr (concat "Permission · " (or (map-elt tool :title) "Tool request")))))
+       (box :width 'stretch :wrap-mode 'word :font-weight 'bold
+         (text :color (aaron-ui-color 'accent-yellow)
+               (expr (concat "Permission · " (or (map-elt tool :title) "Tool request")))))
        (box :if preview :width 'stretch :wrap-mode 'word
          (text (expr preview)))
        (text :if plan (expr (agent-shell--format-plan plan)))
@@ -903,13 +1087,12 @@
                           (etaf-button :key (map-elt option :option-id)
                                        :label (map-elt option :option)
                                        :variant 'ghost :padding '((lh 0) (ch 0))
-                                       :color (aaron-ui-color
-                                               (if (member (map-elt option :kind)
-                                                           '("reject_once" "reject_always"))
-                                                   'fg-muted 'accent-teal))
                                        :help-echo (map-elt option :label)
                                        :on-press (lambda ()
-                                                   (+agent-gpu-chat--respond chat request option)))))
+                                                   (+agent-gpu-chat--respond chat request option))
+                            (text :color (aaron-ui-color (if (equal (map-elt option :kind) "allow_once")
+                                                            'accent-teal 'fg-main))
+                                  (expr (map-elt option :option))))))
                        options)))))))
 
 (etaf-define-component +agent-gpu-chat-question (&key chat form)
@@ -917,9 +1100,11 @@
   :render
   (let ((id (map-elt form :id)))
     (etaf-view
-     (etaf-panel :title "Question"
-       (column :item-gap '(lh 1)
-         (etaf-label :if (map-elt form :message) :text (map-elt form :message))
+     (column :width 'stretch :item-gap '(lh 0.2) :padding '((lh 0) (ch 1))
+             :border-left (list '(px 2) 'solid (aaron-ui-color 'accent-blue))
+         (box :width 'stretch :wrap-mode 'word :font-weight 'bold
+           (text :color (aaron-ui-color 'accent-blue)
+                 (expr (or (map-elt form :message) "Question"))))
          (expr (mapcar
                 (lambda (field)
                   (let ((value (map-nested-elt form (list :values (map-elt field :key)))))
@@ -928,18 +1113,19 @@
                                                 (agent-shell-elicitation--field-heading field)
                                                 (if value (agent-shell-elicitation--render-value field value)
                                                   "Choose"))
-                                  :variant 'secondary
+                                  :variant 'ghost :padding '((lh 0) (ch 0))
                                   :disabled (eq (map-elt field :type) 'unsupported)
                                   :on-press (lambda () (+agent-gpu-chat--answer-field chat id field))))))
                 (map-elt form :fields)))
          (row :item-gap '(ch 1)
-           (etaf-button :label "Submit" :variant 'primary
+           (etaf-button :label "Submit" :variant 'ghost :color (aaron-ui-color 'accent-teal)
                         :on-press (lambda () (+agent-gpu-chat--answer chat id 'accept)))
-           (etaf-button :label "Decline" :variant 'secondary
-                        :on-press (lambda () (+agent-gpu-chat--answer chat id 'decline)))))))))
+           (etaf-button :label "Decline" :variant 'ghost
+                        :on-press (lambda () (+agent-gpu-chat--answer chat id 'decline))))))))
 
 (etaf-define-component +agent-gpu-chat-history (&key chat history page)
   "Show one page of the execution buffer's transcript."
+  :bindings ((selection (etaf-ref nil)))
   :render
   (etaf-view
    (column :width 'stretch :flex-grow 1 :min-height '(lh 1) :cross-align 'center
@@ -953,7 +1139,8 @@
                     :on-press (lambda () (kill-new (plist-get page :markdown)))))
      (column :ref 'history-scroll :key (plist-get page :start) :width 'stretch :max-width '(ch 94)
              :overflow 'scroll :min-height '(lh 1) :flex-grow 1 :padding '((lh 1) (ch 1))
-       (+agent-gpu-chat-message :chat chat :entry (plist-get page :entry))))))
+       (+agent-gpu-chat-message :chat chat :entry (plist-get page :entry)
+                                :history t :selection selection)))))
 
 (etaf-define-component +agent-gpu-chat-header-item (&key label ref color help action)
   "Draw an Agent Shell header field with optional keyboard and pointer activation."
@@ -962,28 +1149,58 @@
                :label label :help-echo help :on-press action
     (text :color (aaron-ui-color color) (expr label))))
 
-(etaf-define-component +agent-gpu-chat-startup (&key log status)
-  "Show the session's native startup steps in a single collapsible section."
+(etaf-define-component +agent-gpu-chat-startup (&key log status logo accent)
+  "Show the session's welcome artwork or its native startup steps."
   :bindings ((expanded (etaf-ref nil)))
   :render
   (let ((open (etaf-value expanded)))
     (etaf-view
      (column :width 'stretch :padding '((lh 0) (ch 1.5))
              :item-gap '(lh 0.2)
-       (etaf-button :ref 'startup-log :variant 'ghost :padding '((lh 0) (ch 0))
+       (text :if (and logo (not open)) :color (aaron-ui-color accent) (expr logo))
+       (etaf-button :if log :ref 'startup-log :variant 'ghost :padding '((lh 0) (ch 0))
                     :label (concat (if open "▾ " "▸ ")
                                    (if (equal status "Connecting") "Starting agent" "Startup log"))
                     :on-press (lambda () (etaf-set-value expanded (not open))))
-       (expr (when open
-               (mapcar (lambda (section)
-                         (etaf-view
-                          (column :width 'stretch :padding '((lh 0) (ch 2))
-                            (text :color (aaron-ui-color 'fg-muted) (expr (or (car section) "")))
-                            (box :if (not (string-blank-p (cdr section)))
-                                 :width 'stretch :wrap-mode 'word
-                              (text (expr (replace-regexp-in-string (rx (>= 2 "\n")) "\n"
-                                                                   (string-trim (cdr section)))))))))
-                       log)))))))
+       (column :if open :ref 'startup-details :width 'stretch :max-height '(vh 56)
+               :overflow 'scroll :padding '((lh 0) (ch 2))
+         (expr
+          (mapcar (lambda (section)
+                    (etaf-view
+                     (column :width 'stretch
+                       (text :color (aaron-ui-color 'fg-muted) (expr (or (car section) "")))
+                       (box :if (not (string-blank-p (cdr section))) :width 'stretch :wrap-mode 'word
+                         (text (expr (replace-regexp-in-string (rx (>= 2 "\n")) "\n"
+                                                              (string-trim (cdr section)))))))))
+                  log)))))))
+
+(etaf-define-component +agent-gpu-chat-transcript (&key chat startup connecting accent columns)
+  "Update message entries independently of input and session controls."
+  :bindings ((selection (etaf-ref nil)))
+  :render
+  (let* ((entries (etaf-value (+agent-gpu-chat-entries chat)))
+         (recent (seq-find (lambda (entry) (eq (+agent-gpu-chat-entry-kind entry) 'message))
+                           (reverse entries)))
+         (logo (when-let* (((not entries))
+                           (art (+agent-gpu-chat-logo chat))
+                           ((<= (apply #'max (mapcar #'string-width (split-string art "\n")))
+                                (- columns 4))))
+                 art)))
+    (etaf-view
+     (column :ref 'transcript :flex-grow 1 :flex-basis '(px 0) :min-height '(lh 1)
+             :width 'stretch :overflow 'scroll :scroll-anchor 'end :cross-align 'center
+       (column :width 'stretch :max-width '(ch 94) :padding '((lh 1) (ch 1))
+               :item-gap '(lh 0.7)
+         (+agent-gpu-chat-startup :if (or startup logo) :log startup
+                                  :status (and connecting "Connecting") :logo logo :accent accent)
+         (expr (mapcar (lambda (entry)
+                         (if (memq (+agent-gpu-chat-entry-kind entry) '(tool thought))
+                             (etaf-view (+agent-gpu-chat-tool
+                                         :key (+agent-gpu-chat-entry-id entry) :chat chat :entry entry))
+                           (etaf-view (+agent-gpu-chat-message
+                                       :key (+agent-gpu-chat-entry-id entry) :chat chat :entry entry
+                                       :recent (eq entry recent) :selection selection))))
+                       entries)))))))
 
 (etaf-define-component +agent-gpu-chat-page (&key chat history)
   "The ETAF transcript, permission controls and native editable composer."
@@ -1007,9 +1224,6 @@
          (model (plist-get chrome :model))
          (effort (plist-get chrome :effort))
          (mode (plist-get chrome :mode))
-         (startup (plist-get chrome :startup))
-         (logo (+agent-gpu-chat-logo chat))
-         (entries (and (not page) (etaf-value (+agent-gpu-chat-entries chat))))
          (location (string-join (delq nil (list (plist-get chrome :workspace)
                                                (plist-get chrome :target))) " @ "))
          (hint (car (split-string (or (plist-get chrome :hint) "") "\n" t)))
@@ -1052,23 +1266,9 @@
                                             'role-critical 'accent-yellow))
                  (expr (if full-header (concat "  " (truncate-string-to-width status 12 nil nil "…")) "  ●")))))
        (+agent-gpu-chat-history :if page :chat chat :history history :page page)
-       (column :if (not page) :ref 'transcript :flex-grow 1 :flex-basis '(px 0) :min-height '(lh 1)
-               :width 'stretch :overflow 'scroll :scroll-anchor 'end :cross-align 'center
-         (column :width 'stretch :max-width '(ch 94) :padding '((lh 1) (ch 1))
-                 :item-gap '(lh 0.7)
-           (box :if (and logo (not entries)
-                         (<= (apply #'max (mapcar #'string-width (split-string logo "\n"))) (- columns 4)))
-                :padding '((lh 0) (ch 1.5))
-             (text :color (aaron-ui-color (if (equal agent "Claude Code") 'accent-yellow 'fg-muted))
-                   (expr logo)))
-           (+agent-gpu-chat-startup :if startup :log startup :status status)
-           (expr (mapcar (lambda (entry)
-                           (if (memq (+agent-gpu-chat-entry-kind entry) '(tool thought))
-                               (etaf-view (+agent-gpu-chat-tool
-                                           :key (+agent-gpu-chat-entry-id entry) :chat chat :entry entry))
-                             (etaf-view (+agent-gpu-chat-message
-                                         :key (+agent-gpu-chat-entry-id entry) :chat chat :entry entry))))
-                         entries))))
+       (+agent-gpu-chat-transcript :if (not page) :chat chat :startup (plist-get chrome :startup)
+                                    :connecting (equal status "Connecting") :columns columns
+                                    :accent (if (equal agent "Claude Code") 'accent-yellow 'fg-muted))
        (column :if (and (not page) (or permissions questions)) :ref 'requests
                :width 'stretch :max-width '(ch 94) :max-height '(vh 42)
                :overflow 'scroll :padding '((lh 0) (ch 2)) :flex-shrink 0
@@ -1082,17 +1282,19 @@
                                                             :chat chat :form form)))
                        questions)))
        (column :if (not page) :ref 'composer-region :width 'stretch :max-width '(ch 94)
-               :padding '((lh 0.35) (ch 1.5)) :item-gap '(lh 0.15) :flex-shrink 0
+               :padding '((lh 0) (ch 1.5)) :flex-shrink 0
                :border-top (list '(px 1) 'solid (aaron-ui-color 'border-subtle))
-         (flex :flex-direction 'row :align-items 'start :width 'stretch :gap '((lh 0) (ch 1))
-           (box :font-weight 'bold (text :color (aaron-ui-color 'accent-teal) "❯"))
-           (etaf-text-input :ref 'composer :value draft :rows 2 :width 'stretch
-                            :variant 'plain :hide-label t :label "Message"
-                            :on-focus #'+agent-gpu-chat--composer-focus
-                            :on-change (lambda (text) (+agent-gpu-chat--edit-draft chat text))
-                            :keys (+agent-gpu-chat--composer-keys chat)
-                            :completion-functions (+agent-gpu-chat--completion-functions chat)
-                            :on-submit (lambda (text) (+agent-gpu-chat--send chat text))))
+         (column :ref 'composer-scroll :width 'stretch :min-height '(lh 1)
+                 :max-height '(vh 30) :overflow 'scroll
+           (flex :flex-direction 'row :align-items 'start :width 'stretch :gap '((lh 0) (ch 1))
+             (box :font-weight 'bold (text :color (aaron-ui-color 'accent-teal) "❯"))
+             (etaf-text-input :ref 'composer :value draft :rows 1 :width 'stretch
+                              :variant 'plain :hide-label t :label "Message" :submit-on-return nil
+                              :on-focus #'+agent-gpu-chat--composer-focus
+                              :on-change (lambda (text) (+agent-gpu-chat--edit-draft chat text))
+                              :keys (+agent-gpu-chat--composer-keys chat)
+                              :completion-functions (+agent-gpu-chat--completion-functions chat)
+                              :on-submit (lambda (text) (+agent-gpu-chat--send chat text)))))
          (flex :flex-flow '(row wrap) :width 'stretch :gap '((lh 0) (ch 1))
            (etaf-button :ref 'send :label (if running "Follow up" "Send")
                         :variant 'ghost :color (aaron-ui-color 'accent-teal)
@@ -1144,8 +1346,10 @@
   (let ((backend (+agent-gpu-chat-backend chat)))
     (setf (+agent-gpu-chat-subscription chat)
           (+agent-acp-subscribe :buffer backend
-                                :callback (lambda (payload) (+agent-gpu-chat--event chat payload))))
+                                :callback (lambda (payload)
+                                            (etaf-batch (+agent-gpu-chat--event chat payload)))))
     (with-current-buffer backend
+      (setq-local +agent-render--projected-prose t)
       (dolist (tool-id (map-keys (map-elt agent-shell--state :tool-calls)))
         (when-let* ((permission (+agent-acp-permission-request backend tool-id)))
           (+agent-gpu-chat--permission chat permission)))
@@ -1163,7 +1367,8 @@
     (when (buffer-live-p backend)
       (with-current-buffer backend
         (when (eq +agent-gpu-chat--session chat)
-          (setq +agent-gpu-chat--session nil))))))
+          (setq +agent-gpu-chat--session nil
+                +agent-render--projected-prose nil))))))
 
 ;;;###autoload
 (defun +agent-gpu-chat-open (&optional backend window)

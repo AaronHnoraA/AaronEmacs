@@ -47,6 +47,34 @@
     (should (= 2 (length +agent-render--pending)))
     (should (> +agent-render--bytes 0))))
 
+(ert-deftest +agent-render-retains-projected-reply-source-and-fragment-state ()
+  (with-temp-buffer
+    (let ((major-mode 'agent-shell-mode)
+          (agent-shell-persistent-prompt-enabled nil)
+          (comint-last-output-start (copy-marker (point-min)))
+          (state (list (cons :buffer (current-buffer))
+                       (cons :request-count 1)))
+          (markdown "### Result\n\n[Source](https://example.org/)\n")
+          (agent-shell-markdown-render-function #'agent-shell-markdown-replace-markup))
+      (setq-local +agent-render--projected-prose t)
+      (agent-shell--update-fragment :state state :block-id "1-agent_message_chunk"
+                                    :body markdown)
+      (goto-char (point-min))
+      (should (search-forward markdown nil t))
+      (let ((start (match-beginning 0)) (end (match-end 0)))
+        (should (eq (get-text-property start 'agent-shell-ui-section) 'body))
+        (should (equal (agent-shell-markdown-reconstruct start end) markdown))
+        (let ((structured (agent-shell--buffer-markdown-substring start end))
+              (rendered (+agent-render--copy-output #'filter-buffer-substring start end)))
+          (should (string-match-p "^###### Result" structured))
+          (should (string-search "[Source](https://example.org/)" structured))
+          (should (string-search "Source" rendered))
+          (should-not (string-search "https://example.org/" rendered))
+          (should (equal (buffer-substring-no-properties start end) markdown))))
+      (agent-shell--update-fragment :state state :block-id "native-control"
+                                    :body "[Details](https://example.org/)")
+      (should (text-property-any (point-min) (point-max) 'face 'agent-shell-markdown-link)))))
+
 (ert-deftest +agent-render-fifo-is-bounded-and-replay-is-ordered ()
   (with-temp-buffer
     (setq-local +agent-render-policy 'never)
