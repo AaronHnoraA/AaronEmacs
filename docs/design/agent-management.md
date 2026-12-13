@@ -153,6 +153,7 @@ popup / dock / embedded 类型返回，Portal 保留用户调整后的高度。
 Agent buffer 以 `+buffer-end-function` 登记 `+agent-acp-close`，使通用的
 `H-q` 结束动作与会话菜单使用同一确认和清理；改名不影响动作。取消确认保留
 原会话、进程和草稿。关视图与 Agent 收起仍只改变显示。
+通过 `C-x k` 选中普通聊天 buffer 时也结束对应的会话，走同一确认。
 Agent 的工作确认登记在本 buffer 的 `kill-buffer-query-functions`，视图与业务
 关闭观察者登记在 `kill-buffer-hook`。菜单、Ibuffer、Perspective 与原生 kill
 共用这些检查；已确认的内部强制结束只跳过 query，仍执行相同清理。原生
@@ -705,8 +706,9 @@ list/load/resume/fork/steer 能力。Noema 通过显式钩子补充业务 ID、
 ETAF 聊天界面。macOS 图形窗口默认使用 EGFX Metal，终端使用 ETAF 的文本渲染。
 标题栏沿用 Agent Shell 的单行 `Agent ➤ 模型 ➤ 推理强度 ➤ 模式 ➤ 目录`，可点击
 切换会话、模型、推理强度和模式，窄窗省略部分字段。新建 Codex 或 Claude 会话时显示它们
-在 Agent Shell 中的开场图案。展开启动记录时切换到可独立滚动的日志。消息正文用 ETAF Doc，
-表格根据窗格宽度排版，工具结果与差异展开后按页浏览。审批和问答用 ETAF 交互组件，
+在 Agent Shell 中的开场图案。展开启动记录时切换到可独立滚动的日志。正文、历史、审批和
+输入区随当前窗格展开。消息正文用 ETAF Doc，表格根据窗格宽度排版，工具结果与差异展开后按页浏览。
+审批和问答用 ETAF 交互组件，
 文件链接按会话的工作目录
 和 Remote 路由解析。History 在当前视图分页读取会话记录，`/` 查找文字，
 `n` / `p` 在结果之间移动，未搜索时按消息和可操作控件导航。`C-c C-e` 回输入。
@@ -721,6 +723,7 @@ ETAF 聊天界面。macOS 图形窗口默认使用 EGFX Metal，终端使用 ETA
 编辑时 `M-p` / `M-n` 召回或返回草稿，`M-r` 搜索已发送的输入。
 输入 `@`、`/` 或按 `M-TAB` 时使用 Agent Shell 的文件与命令候选。补全窗口
 只在这次交互内接管焦点，选择或取消后回到同一草稿。
+发送和排队后保留输入焦点。macOS 的 Metal 窗格同步原生光标位置，中文候选框跟随输入区光标。
 历史页保留 `b` / `f` 翻页、`o` 回输入和原有的快捷回复，`R` 引用最后一条回复。
 拖入文件和粘贴媒体使用 Agent Shell 的附件处理，草稿同步在会话和输入区之间。
 

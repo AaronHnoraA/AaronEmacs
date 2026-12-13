@@ -24,6 +24,8 @@
 (defvar-local +agent-gpu-chat--history nil)
 (defvar-local +agent-gpu-chat--window nil)
 (defvar-local +agent-gpu-chat--prompt-history nil)
+(defvar-local +agent-gpu-chat--native-caret nil
+  "Last pixel position given to the native cursor under the Metal surface.")
 (defconst +agent-gpu-chat--history-page-size 24000)
 (defconst +agent-gpu-chat--stream-block-size 4096)
 (defconst +agent-gpu-chat--markdown-page-blocks 12
@@ -225,8 +227,10 @@
                     :effort (agent-shell-get-thought-level-name agent-shell--state)
                     :session-id (and agent-shell-show-session-id
                                      (map-nested-elt agent-shell--state '(:session :id)))
-                    :context-usage (+agent-gpu-chat--header-indicator
-                                    (agent-shell--context-usage-indicator))
+                    :context-usage (when-let* ((indicator (+agent-gpu-chat--header-indicator
+                                                           (agent-shell--context-usage-indicator))))
+                                     ;; The mode line interprets doubled percent signs.
+                                     (cons (string-replace "%%" "%" (car indicator)) (cdr indicator)))
                     :cost (+agent-gpu-chat--header-indicator (agent-shell--cost-indicator))
                     :startup (mapcar #'cdr (reverse +agent-chat--startup-log))
                     :session (or (map-nested-elt agent-shell--state '(:session :title))
@@ -263,7 +267,8 @@
        (+agent-gpu-chat--seal chat)
        (+agent-gpu-chat--reset-prompt-history chat)
        (setf (+agent-gpu-chat-replied chat) nil)
-       (+agent-gpu-chat--append chat "You" (map-elt data :prompt))
+       (+agent-gpu-chat--append chat "You"
+                                (string-trim-right (or (map-elt data :prompt) "") "[\n\r]+"))
        (etaf-set-value (+agent-gpu-chat-status chat) "Running"))
       ((or 'agent-message-chunk 'agent-thought-chunk)
        (+agent-gpu-chat--receive chat (or (map-elt data :markdown) (map-elt data :text-chunk))
@@ -387,10 +392,16 @@
 
 (defun +agent-gpu-chat--submit (chat &optional override)
   "Submit CHAT's current editor value using its native routing."
-  (+agent-gpu-chat--send chat
-                         (or (etaf-text-input-end 'blur)
-                             (etaf-value (+agent-gpu-chat-draft chat)))
-                         override))
+  (let* ((view (window-buffer (selected-window)))
+         (runtime (and (memq view (+agent-gpu-chat-views chat)) (etaf-runtime-for-buffer view)))
+         (editor (and runtime (etaf-input-active-p runtime))))
+    (etaf-batch
+      (+agent-gpu-chat--send chat (if editor (etaf-input-text editor)
+                                  (etaf-value (+agent-gpu-chat-draft chat)))
+                             override))
+    (when (and runtime (eq view (window-buffer (selected-window)))
+               (not (etaf-text-input-active-p runtime)))
+      (etaf-text-input-begin runtime 'composer))))
 
 (defun +agent-gpu-chat--backend-command (chat command)
   "Run interactive COMMAND in CHAT's existing Agent Shell buffer."
@@ -854,7 +865,63 @@
         (funcall original direction runtime))
     (funcall original direction runtime)))
 
-(advice-add 'ebox--input-place-point :before #'+agent-gpu-chat--reveal-caret)
+(defun +agent-gpu-chat--place-native-caret (session window measure)
+  "Give Cocoa a native caret under SESSION's Metal caret in WINDOW."
+  (when-let* ((bounds (ebox--input-para (ebox-input-session-node session)))
+              (owner (car bounds))
+              (paragraph (cdr bounds))
+              (starts (+agent-gpu-chat--draft-row-starts paragraph session))
+              ((> (length starts) 0)))
+    (let* ((display (ebox--input-display session))
+           (caret (ebox--input-display-caret session))
+           (row (+agent-gpu-chat--caret-row starts caret))
+           (line (aref (ebox-para-lines paragraph) row))
+           (glyphs (+agent-gpu-chat--draft-glyph-bounds line))
+           (prefix (substring display (aref starts row) caret))
+           (metrics (ebox--display-metrics (current-buffer)))
+           (line-height (plist-get metrics :line-height))
+           (box (ebox-node-layout owner))
+           (left (+ (plist-get (ebox-node-geometry owner) :x) (ebox-geo-bl box)
+                    (ebox-geo-pl box) (ebox-para-x paragraph)))
+           (x (+ left (funcall measure prefix (and glyphs (get-text-property (car glyphs) 'face line)))))
+           (y (* (+ (ebox--item-top-in-root paragraph) row) line-height))
+           (x (max 0 (min (round x) (- (window-body-width window t) (plist-get metrics :char-width)))))
+           (y (max 0 (min (round y) (- (window-body-height window t) line-height))))
+           (vertical (>= y (frame-char-height (window-frame window))))
+           (position (if vertical 3 2)))
+      ;; Keep two blank lines at most behind EGFX.  Cocoa uses the selected
+      ;; window's physical cursor, which was at (0,0) in the empty backing buffer.
+      (unless (and (= (buffer-size) position)
+                   (equal +agent-gpu-chat--native-caret (cons x y)))
+        (with-silent-modifications
+          (let ((inhibit-read-only t))
+            (unless (= (buffer-size) position)
+              (erase-buffer)
+              (insert (if vertical "\n  " "  ")))
+            (when vertical
+              (put-text-property 1 2 'line-height (list '(t . 1.0) y)))
+            (put-text-property (1- position) position 'display `(space :width (,x)))))
+        (setq +agent-gpu-chat--native-caret (cons x y)))
+      (goto-char position)
+      (set-window-point window position))))
+
+(defun +agent-gpu-chat--place-caret (original session)
+  "Reveal SESSION's caret and use a native IME anchor for a Metal chat."
+  (+agent-gpu-chat--reveal-caret session)
+  (let* ((mount (ebox--input-session-mount session))
+         (buffer (ebox-mount-buffer mount))
+         (target (ebox-mount-paint-target mount)))
+    (if-let* (((eq (plist-get target :mode) 'exclusive))
+              ((buffer-live-p buffer))
+              (window (buffer-local-value '+agent-gpu-chat--window buffer))
+              ((window-live-p window))
+              ((eq (window-buffer window) buffer))
+              ((eq (window-system (window-frame window)) 'ns))
+              (measure (plist-get target :measure-fn)))
+        (with-current-buffer buffer (+agent-gpu-chat--place-native-caret session window measure))
+      (funcall original session))))
+
+(advice-add 'ebox--input-place-point :around #'+agent-gpu-chat--place-caret)
 (advice-add 'etaf-input-move-direction :around #'+agent-gpu-chat--move-input-direction)
 
 (defun +agent-gpu-chat--sync-native-draft (result)
@@ -872,8 +939,7 @@
 (defun +agent-gpu-chat--submit-native-a (original &rest arguments)
   "Submit through ORIGINAL when called directly from an ETAF conversation."
   (if-let* ((backend +agent-view-session-buffer))
-      (progn
-        (etaf-text-input-end 'blur)
+      (etaf-batch
         (with-current-buffer backend
           (goto-char (point-max))
           (unwind-protect (apply original arguments)
@@ -1018,7 +1084,7 @@
                         (columns (/ (or (car (etaf-viewport)) (* 94 cell)) cell)))
                    (etaf-doc-markdown-view-blocks
                     blocks (list :palette (aaron-ui-etaf-markdown-palette)
-                                   :width (max 8 (- (min 94 columns) 6))
+                                   :width (max 8 (- columns 6))
                                    :background (aaron-ui-color 'bg-base)
                                    :features (plist-get body :features)
                                    :heading-underline nil
@@ -1204,7 +1270,7 @@
                     :on-press (lambda () (+agent-gpu-chat--history-page chat history 'later)))
        (etaf-button :label "Copy page"
                     :on-press (lambda () (kill-new (plist-get page :markdown)))))
-     (column :ref 'history-scroll :key (plist-get page :start) :width 'stretch :max-width '(ch 94)
+     (column :ref 'history-scroll :key (plist-get page :start) :width 'stretch
              :overflow 'scroll :min-height '(lh 1) :flex-grow 1 :padding '((lh 1) (ch 1))
        (+agent-gpu-chat-message :chat chat :entry (plist-get page :entry)
                                 :history t :selection selection)))))
@@ -1256,7 +1322,7 @@
     (etaf-view
      (column :ref 'transcript :flex-grow 1 :flex-basis '(px 0) :min-height '(lh 1)
              :width 'stretch :overflow 'scroll :scroll-anchor 'end :cross-align 'center
-       (column :width 'stretch :max-width '(ch 94) :padding '((lh 1) (ch 1))
+       (column :width 'stretch :padding '((lh 1) (ch 1))
                :item-gap '(lh 0.7)
          (+agent-gpu-chat-startup :if (or startup logo) :log startup
                                   :status (and connecting "Connecting") :logo logo :accent accent)
@@ -1321,7 +1387,7 @@
                                       :help (concat "Change reasoning effort · " effort)
                                       :action (lambda () (+agent-gpu-chat--backend-command chat #'agent-shell-set-session-thought-level)))
          (+agent-gpu-chat-header-item :if (and show-mode mode) :ref 'session-mode :color 'accent-yellow
-                                      :label (concat " ➤ " (truncate-string-to-width mode (if full-header 10 7) nil nil "…"))
+                                      :label (concat " ➤ " (truncate-string-to-width mode (if full-header 18 7) nil nil "…"))
                                       :help (concat "Change session mode · " mode)
                                       :action (lambda () (+agent-gpu-chat--backend-command chat #'agent-shell-set-session-mode)))
          (box :if (not (string-empty-p location)) :help-echo location
@@ -1352,7 +1418,7 @@
                                     :connecting (equal status "Connecting") :columns columns
                                     :accent (if (equal agent "Claude Code") 'accent-yellow 'fg-muted))
        (column :if (and (not page) (or permissions questions)) :ref 'requests
-               :width 'stretch :max-width '(ch 94) :max-height '(vh 42)
+               :width 'stretch :max-height '(vh 42)
                :overflow 'scroll :padding '((lh 0) (ch 2)) :flex-shrink 0
          (expr (mapcar (lambda (request)
                          (etaf-view (+agent-gpu-chat-permission
@@ -1363,20 +1429,21 @@
                          (etaf-view (+agent-gpu-chat-question :key (map-elt form :id)
                                                             :chat chat :form form)))
                        questions)))
-       (column :if (not page) :ref 'composer-region :width 'stretch :max-width '(ch 94)
+       (column :if (not page) :ref 'composer-region :width 'stretch
                :padding '((lh 0) (ch 1.5)) :flex-shrink 0
                :border-top (list '(px 1) 'solid (aaron-ui-color 'border-subtle))
          (column :ref 'composer-scroll :width 'stretch :min-height '(lh 1)
                  :max-height '(vh 30) :overflow 'scroll
            (flex :flex-direction 'row :align-items 'start :width 'stretch :gap '((lh 0) (ch 1))
              (box :font-weight 'bold (text :color (aaron-ui-color 'accent-teal) "❯"))
-             (etaf-text-input :ref 'composer :value draft :rows 1 :width 'stretch
-                              :variant 'plain :hide-label t :label "Message" :submit-on-return nil
-                              :on-focus #'+agent-gpu-chat--composer-focus
-                              :on-change (lambda (text) (+agent-gpu-chat--edit-draft chat text))
-                              :keys (+agent-gpu-chat--composer-keys chat)
-                              :completion-functions (+agent-gpu-chat--completion-functions chat)
-                              :on-submit (lambda (text) (+agent-gpu-chat--send chat text)))))
+             (column :width 'stretch :min-width '(px 0) :flex-grow 1 :flex-basis '(px 0)
+               (etaf-text-input :ref 'composer :value draft :rows 1 :width 'stretch
+                                :variant 'plain :hide-label t :label "Message" :submit-on-return nil
+                                :on-focus #'+agent-gpu-chat--composer-focus
+                                :on-change (lambda (text) (+agent-gpu-chat--edit-draft chat text))
+                                :keys (+agent-gpu-chat--composer-keys chat)
+                                :completion-functions (+agent-gpu-chat--completion-functions chat)
+                                :on-submit (lambda (text) (+agent-gpu-chat--send chat text))))))
          (flex :flex-flow '(row wrap) :width 'stretch :gap '((lh 0) (ch 1))
            (etaf-button :ref 'send :label (if running "Follow up" "Send")
                         :variant 'ghost :color (aaron-ui-color 'accent-teal)
@@ -1516,6 +1583,34 @@
   (setq +agent-gpu-chat--views (delq view +agent-gpu-chat--views))
   (setf (+agent-gpu-chat-views chat) (delq view (+agent-gpu-chat-views chat)))
   (unless (+agent-gpu-chat-views chat) (+agent-gpu-chat--detach chat)))
+
+(defun +agent-gpu-chat--close-target (buffer-or-name)
+  "Resolve a normal chat view selected for explicit buffer ending."
+  (when-let* ((view (get-buffer (or buffer-or-name (current-buffer))))
+              ((buffer-live-p view))
+              ((buffer-local-value '+agent-gpu-chat-mode view))
+              (backend (buffer-local-value '+agent-view-session-buffer view))
+              ((buffer-live-p backend))
+              (window (buffer-local-value '+agent-gpu-chat--window view)))
+    (unless (and (window-live-p window) (window-parameter window 'aaron-ui-preview))
+      backend)))
+
+(defun +agent-gpu-chat--kill-buffer-command (original &optional target)
+  "Close the session when the native kill command selects its conversation."
+  (if-let* (((called-interactively-p 'any))
+            (backend (+agent-gpu-chat--close-target target)))
+      (+agent-acp-close backend)
+    (funcall original target)))
+
+(defun +agent-gpu-chat--kill-perspective-buffer (original target)
+  "Use the Agent close checks for a conversation chosen in Perspective."
+  (if-let* ((backend (+agent-gpu-chat--close-target target)))
+      (+agent-acp-close backend)
+    (funcall original target)))
+
+(advice-add 'kill-buffer :around #'+agent-gpu-chat--kill-buffer-command)
+(with-eval-after-load 'perspective
+  (advice-add 'persp-kill-buffer* :around #'+agent-gpu-chat--kill-perspective-buffer))
 
 (defun +agent-gpu-chat--prune-views (&rest _)
   "Release presentations whose windows were closed or repurposed."
