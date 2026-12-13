@@ -27,6 +27,7 @@
 (require 'seq)
 (require 'tools/agent/notifications)
 (require 'tools/agent/binding)
+(require 'tools/agent/views)
 ;; Treemacs marks the files collaborators work on (C69), once both exist.
 (after! (treemacs tools/agent/acp) (require 'tools/agent/presence))
 (require 'noema/bridge/agent-notifications)
@@ -415,7 +416,9 @@ The pickers here and in the Portal popup offer exactly these.")
 ;; caches it.  Without a cache directory the renderer turns them into links
 ;; that open in the browser; local and inline images still render.
 (config-defvar +agent-shell-fetch-remote-images nil
-  "Non-nil downloads and shows remote images in agent replies."
+  "Whether remote images in agent replies can be downloaded.
+When nil, an HTTP or HTTPS image opens as a browser link.  When non-nil,
+ETAF downloads the image when the reader opens it inline."
   :type 'boolean)
 
 (defun +agent-shell-render-markdown (&rest args)
@@ -542,37 +545,39 @@ implicit process restart cannot preserve agent-shell's session identity."
 (defun +agent-shell/health ()
   "Report the current agent's ACP process and pending request state."
   (interactive)
-  (unless (derived-mode-p 'agent-shell-mode)
-    (user-error "Open an agent-shell buffer first"))
-  (let* ((state agent-shell--state)
-         (client (map-elt state :client))
-         (process (map-elt client :process))
-         (seconds (and +agent-shell--last-activity
-                       (floor (- (float-time) +agent-shell--last-activity))))
-         (status (cond ((not (processp process)) "not started")
-                       ((process-live-p process) "running")
-                       (t (format "exited (%s)" (process-status process)))))
-         (report (format "ACP process: %s; initialized: %s; active requests: %d; queued prompts: %d; transport pending: %d; last activity: %s"
-                         status
-                         (if (map-elt state :initialized) "yes" "no")
-                         (length (map-elt state :active-requests))
-                         (length (map-elt state :pending-prompts))
-                         (length (map-elt client :pending-requests))
-                         (if seconds (format "%ds ago" seconds) "unknown"))))
-    (message "%s" report)
-    report))
+  (with-current-buffer (+agent-view-session (current-buffer))
+    (unless (derived-mode-p 'agent-shell-mode)
+      (user-error "Open an agent-shell buffer first"))
+    (let* ((state agent-shell--state)
+           (client (map-elt state :client))
+           (process (map-elt client :process))
+           (seconds (and +agent-shell--last-activity
+                         (floor (- (float-time) +agent-shell--last-activity))))
+           (status (cond ((not (processp process)) "not started")
+                         ((process-live-p process) "running")
+                         (t (format "exited (%s)" (process-status process)))))
+           (report (format "ACP process: %s; initialized: %s; active requests: %d; queued prompts: %d; transport pending: %d; last activity: %s"
+                           status
+                           (if (map-elt state :initialized) "yes" "no")
+                           (length (map-elt state :active-requests))
+                           (length (map-elt state :pending-prompts))
+                           (length (map-elt client :pending-requests))
+                           (if seconds (format "%ds ago" seconds) "unknown"))))
+      (message "%s" report)
+      report)))
 
 (defun +agent-shell/reconnect ()
   "Reconnect an exited ACP client, retaining the current editable input.
 Only a new, unsent input is carried across.  A request that was active when
 the process exited is never replayed, since its tool effects may have run."
   (interactive)
-  (unless (derived-mode-p 'agent-shell-mode)
-    (user-error "Open an agent-shell buffer first"))
-  (unless (+agent-shell--dead-client-p agent-shell--state)
-    (user-error "The ACP process has not exited"))
-  (prog1 (+agent-acp-restart-native (current-buffer))
-    (message "ACP session reconnecting; review retained input and queued prompts before sending")))
+  (with-current-buffer (+agent-view-session (current-buffer))
+    (unless (derived-mode-p 'agent-shell-mode)
+      (user-error "Open an agent-shell buffer first"))
+    (unless (+agent-shell--dead-client-p agent-shell--state)
+      (user-error "The ACP process has not exited"))
+    (prog1 (+agent-acp-restart-native (current-buffer))
+      (message "ACP session reconnecting; review retained input and queued prompts before sending"))))
 
 (defun +agent-shell--session-context (directory)
   "Return DIRECTORY's workspace and execution target as one logical identity.
@@ -724,38 +729,39 @@ when present; the exact Codex message is the isolated compatibility fallback."
 (defun +agent-shell/retry-task ()
   "Retry the Codex task after its other execution session has closed."
   (interactive)
-  (unless (and (derived-mode-p 'agent-shell-mode)
-               (eq +agent-shell--task-busy 'external)
-               +agent-shell--requested-session-id)
-    (user-error "This buffer has no Codex task waiting for retry"))
-  (let ((session-id +agent-shell--requested-session-id)
-        (config (map-elt agent-shell--state :agent-config))
-        (directory default-directory)
-        (old (current-buffer))
-        (origin (and (boundp '+agent-acp-session-origin)
-                     +agent-acp-session-origin))
-        (name (and (boundp '+agent-acp-session-name)
-                   +agent-acp-session-name))
-        (root (and (boundp '+agent-acp-session-root)
-                   +agent-acp-session-root))
-        (logical-id (and (boundp 'noema-agent-promote--session-id)
-                         noema-agent-promote--session-id)))
-    (let* ((default-directory directory)
-           (new (if (and origin (fboundp '+agent-acp-start))
-                    (+agent-acp-start :config config :directory directory
-                                           :session-id session-id :focus t
-                                           :origin origin)
-                  (agent-shell--start :config config :session-id session-id
-                                      :new-session t))))
-      (when (and name root (buffer-live-p new)
-                 (fboundp '+agent-acp-mark-session-buffer))
-        (+agent-acp-mark-session-buffer
-         new name (format "%s" (map-elt config :identifier)) root)
-        (with-current-buffer new
-          (setq-local noema-agent-promote--session-id logical-id)))
-      (when (buffer-live-p old)
-        (kill-buffer old))
-      new)))
+  (with-current-buffer (+agent-view-session (current-buffer))
+    (unless (and (derived-mode-p 'agent-shell-mode)
+                 (eq +agent-shell--task-busy 'external)
+                 +agent-shell--requested-session-id)
+      (user-error "This buffer has no Codex task waiting for retry"))
+    (let ((session-id +agent-shell--requested-session-id)
+          (config (map-elt agent-shell--state :agent-config))
+          (directory default-directory)
+          (old (current-buffer))
+          (origin (and (boundp '+agent-acp-session-origin)
+                       +agent-acp-session-origin))
+          (name (and (boundp '+agent-acp-session-name)
+                     +agent-acp-session-name))
+          (root (and (boundp '+agent-acp-session-root)
+                     +agent-acp-session-root))
+          (logical-id (and (boundp 'noema-agent-promote--session-id)
+                           noema-agent-promote--session-id)))
+      (let* ((default-directory directory)
+             (new (if (and origin (fboundp '+agent-acp-start))
+                      (+agent-acp-start :config config :directory directory
+                                             :session-id session-id :focus t
+                                             :origin origin)
+                    (agent-shell--start :config config :session-id session-id
+                                        :new-session t))))
+        (when (and name root (buffer-live-p new)
+                   (fboundp '+agent-acp-mark-session-buffer))
+          (+agent-acp-mark-session-buffer
+           new name (format "%s" (map-elt config :identifier)) root)
+          (with-current-buffer new
+            (setq-local noema-agent-promote--session-id logical-id)))
+        (when (buffer-live-p old)
+          (kill-buffer old))
+        new))))
 
 (defun +agent-shell--show-completion-after-insert ()
   "Show advertised ACP slash commands after /, preserving @ completion."
@@ -1238,6 +1244,7 @@ picture after a screenshot."
               #'+agent-shell-missing-executable-a))
 
 (with-eval-after-load 'tools/agent/acp
+  (advice-add 'agent-shell-completion-mode :around #'+agent-acp--command-from-presentation-a)
   (setq +agent-acp-process-directory-function
         #'+agent-shell-process-directory
         +agent-acp-agent-file-function

@@ -714,15 +714,22 @@ ETAF 聊天界面。macOS 图形窗口默认使用 EGFX Metal，终端使用 ETA
 
 `agent-shell-prompt-compose`、`agent-shell-other-buffer`、`agent-shell-toggle` 和
 `agent-shell-switch-buffer` 进入同一 ETAF 视图。手动切到执行 buffer 也在原窗格
-挂载 ETAF。重载、重启和派生会话等命令以窗格对应的会话为目标。
+挂载 ETAF。旧 Viewport 的独立编辑与读历史 buffer、标题栏布局以及重复的增量渲染
+已移除。已有的 `agent-shell-viewport-*` 命令将提交、队列、历史翻页、引用、
+切换模型和打开日志等操作交给同一个 ETAF 会话。升级时还会接回仍打开的旧草稿。
+重载、重启和派生会话等命令以窗格对应的会话为目标。
 编辑时 `M-p` / `M-n` 召回或返回草稿，`M-r` 搜索已发送的输入。
+输入 `@`、`/` 或按 `M-TAB` 时使用 Agent Shell 的文件与命令候选。补全窗口
+只在这次交互内接管焦点，选择或取消后回到同一草稿。
 历史页保留 `b` / `f` 翻页、`o` 回输入和原有的快捷回复，`R` 引用最后一条回复。
 拖入文件和粘贴媒体使用 Agent Shell 的附件处理，草稿同步在会话和输入区之间。
 
 保留 Agent Shell 现有命令、变量、hooks、会话 buffer 和共享 Agent API。
 创建、恢复、队列、审批、问答、工具、日志、模型选择和 Remote 操作仍走
 Agent Shell 与现有 ACP 层。外层 ETAF 负责消息、工具状态、导航和输入交互，
-本地配置层持有快捷键、主题与项目接入。界面用原生 Buffer 和真实可编辑区域，
+本地配置层持有快捷键、主题与项目接入。Treemacs 以会话目录为来源，诊断、
+重连和重试使用窗格对应的执行 buffer。Noema 的派工、PTY 接管与交还、LaTeX
+导出的私有任务仍通过共享 ACP 接口操作原会话。界面用原生 Buffer 和真实可编辑区域，
 保持草稿、输入法、撤销、区域选择、补全和文件链接。参考 ETAF Pi 的同 buffer
 多行输入、工具结果按需展开和有界历史视口。
 [ETAF Pi](https://github.com/emacs-taf/etaf-pi) · [UI 公共 API](elegant-ui.md#渲染后端与公共-api) · [本地源码来源](../../site-lisp/AGENT-UPSTREAMS.md)
@@ -745,7 +752,9 @@ Agent Shell 与现有 ACP 层。外层 ETAF 负责消息、工具状态、导航
   这些参数的布局。不同窗口各自保存滚动位置，跟随输出只影响原先跟随的窗口。
   超过 24 个 Markdown 块的回复按每页最多 12 块显示，最新回复打开末页，较早回复
   可从会话内展开。分页状态随窗格保存，完整回复可通过原命令复制。工具结果在原会话
-  中展开，长结果每次展示一页，图片由用户主动加载。
+  中展开，长结果每次展示一页。普通长代码围栏每页最多 40 行、4096 字符，
+  完整代码可一次复制。专用语言渲染器和依赖整段上下文的围栏装饰沿用 ETAF Doc。
+  远程图片下载关闭时通过浏览器打开，开启时可在会话内点击加载。
 
 ### 内存与退出
 
@@ -756,7 +765,7 @@ Agent Shell 与现有 ACP 层。外层 ETAF 负责消息、工具状态、导航
   Runtime、marker、临时 buffer、图片和进程回调。隐藏视图暂停发布和非必要
   工作，正在运行的会话由现有 owner 接管。迟到回调检查其对应的会话或视图
   仍有效后再发布。保留原入口对结束会话和关闭视图的语义。
-  [Agent Shell 会话清理](../../site-lisp/agent-shell/agent-shell.el) · [Viewport 退出](../../site-lisp/agent-shell/agent-shell-viewport.el)
+  [Agent Shell 会话清理](../../site-lisp/agent-shell/agent-shell.el) · [ETAF 视图释放](../../lisp/tools/agent/gpu-chat.el)
 
 实时视图保留最近 96 条呈现记录，历史每页约 24,000 个字符。多个显示窗口各自挂载
 一个 Runtime，共用同一草稿、工具和审批状态。最后一个视图退出时退订 ACP 事件，

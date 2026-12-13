@@ -32,6 +32,10 @@
                   ((symbol-function '+agent-acp-project-root) (lambda (&rest _) directory))
                   ((symbol-function 'completing-read)
                    (lambda (prompt choices &rest _)
+                     ;; Type literal /queue and /agents in this probe. The
+                     ;; composer keeps "/" when its completion is canceled.
+                     (when (and (functionp choices) (equal prompt "Complete: "))
+                       (signal 'quit nil))
                      (push prompt picks)
                      (let ((names (mapcar (lambda (c) (if (consp c) (car c) c)) choices)))
                        (or (seq-find (lambda (n) (string-match-p "New agent" n)) names)

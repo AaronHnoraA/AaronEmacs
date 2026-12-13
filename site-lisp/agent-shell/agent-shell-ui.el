@@ -736,8 +736,7 @@ point of use: a label rewritten in between moves the end, and the marker
 has already followed it.
 
 Verified against the buffer on every use rather than invalidated when
-the buffer changes.  The viewport erases and rebuilds itself
-\(`agent-shell-viewport--render'), which collapses every marker in it to
+the buffer changes.  Replacing a transcript collapses its old markers to
 `point-min', so an entry that no longer describes a block has to fail
 here and send the caller back to searching.  Both ends are checked:
 after an erase a stale end sits at `point-min' too, where a start-only

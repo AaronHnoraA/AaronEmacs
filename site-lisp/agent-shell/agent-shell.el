@@ -596,17 +596,10 @@ Default is 100KB (102400 bytes)."
   :type 'integer
   :group 'agent-shell)
 
-(defcustom agent-shell-header-style (if (display-graphic-p) 'graphical 'text)
-  "Style for agent shell buffer headers.
-
-Can be one of:
-
- \\='graphical: Display header with icon and styled text.
- \\='text: Display simple text-only header.
- nil: Display no header."
-  :type '(choice (const :tag "Graphical" graphical)
-                 (const :tag "Text only" text)
-                 (const :tag "No header" nil))
+(defcustom agent-shell-header-style nil
+  "Compatibility setting for Agent Shell's former standalone header.
+Session controls now belong to the installed conversation presentation."
+  :type '(choice (const graphical) (const text) (const nil))
   :group 'agent-shell)
 
 (defcustom agent-shell-show-session-id nil
@@ -1747,15 +1740,6 @@ the session identified by SESSION-ID."
 If currently visiting an `agent-shell', transfer latest input."
   (interactive)
   (let ((shell-buffer (agent-shell--shell-buffer)))
-    ;; Without viewport interaction, compose is a fire-and-forget pop-up:
-    ;; sending should dismiss back to the previous layout rather than kill
-    ;; the compose buffer and pull focus into the shell.  Scope this to the
-    ;; resolved viewport buffer so the global default is left untouched.
-    (unless agent-shell-prefer-viewport-interaction
-      (when-let* ((viewport-buffer (agent-shell-viewport--buffer
-                                    :shell-buffer shell-buffer)))
-        (with-current-buffer viewport-buffer
-          (setq-local agent-shell-viewport-dismiss-on-send t))))
     (if-let* (((derived-mode-p 'agent-shell-mode))
               ((shell-maker-point-at-last-prompt-p))
               (input (agent-shell--input)))
@@ -1877,72 +1861,10 @@ Includes shells accessed via viewport buffers, preserving visited order."
     (nreverse shell-buffers)))
 
 (defun agent-shell-other-buffer ()
-  "Switch to other associated buffer (viewport vs shell).
-
-When switching between a viewport view and its shell, point is carried to
-the equivalent location: the same interaction and the same offset within
-its prompt or response.  From the shell's live prompt, switch to the
-viewport's compose buffer instead (carrying an unsent draft, or empty)."
-  (declare (modes agent-shell-mode
-                  agent-shell-viewport-view-mode
-                  agent-shell-viewport-edit-mode))
+  "Switch between reading the transcript and editing the draft."
+  (declare (modes agent-shell-mode))
   (interactive)
-  (cond
-   ;; Viewport view -> shell.  The shell buffer's point already tracks the
-   ;; shown interaction; capture it and point's response offset before
-   ;; switching, since switching restores the shell window's own point.
-   ((derived-mode-p 'agent-shell-viewport-view-mode)
-    (let* ((shell-buffer (or (agent-shell--shell-buffer
-                              :viewport-buffer (current-buffer)
-                              :no-create t)
-                             (user-error "No shell available")))
-           (location (agent-shell--point-location
-                      (agent-shell-viewport--prompt-start)
-                      (agent-shell-viewport--response-start)))
-           (pos (with-current-buffer shell-buffer (point))))
-      (switch-to-buffer shell-buffer)
-      (goto-char pos)
-      (when-let* ((location)
-                  (start (if (eq (map-elt location :region) :response)
-                             (agent-shell--shell-response-start)
-                           (shell-maker--prompt-end-position))))
-        (goto-char (min (+ start (map-elt location :offset)) (point-max))))))
-   ;; Viewport edit -> shell.  No corresponding interaction, just switch.
-   ((derived-mode-p 'agent-shell-viewport-edit-mode)
-    (switch-to-buffer (or (agent-shell--shell-buffer
-                           :viewport-buffer (current-buffer)
-                           :no-create t)
-                          (user-error "No shell available"))))
-   ;; Shell -> viewport.  A nil response start means point is on the live
-   ;; prompt (no completed interaction under it), so compose: carry an unsent
-   ;; draft into the edit buffer, or start an empty one.  Otherwise show the
-   ;; interaction under point, mapping the response offset 1:1 into the
-   ;; viewport.
-   ((derived-mode-p 'agent-shell-mode)
-    (if-let* ((response-start (agent-shell--shell-response-start)))
-        (let ((location (agent-shell--point-location
-                         (shell-maker--prompt-end-position)
-                         response-start))
-              (viewport-buffer (agent-shell-viewport--buffer :shell-buffer (current-buffer))))
-          (with-current-buffer viewport-buffer
-            ;; Show the interaction unless an in-progress compose draft would
-            ;; be lost; an empty edit buffer is switched to view.
-            (unless (and (derived-mode-p 'agent-shell-viewport-edit-mode)
-                         (> (buffer-size) 0))
-              (unless (derived-mode-p 'agent-shell-viewport-view-mode)
-                (agent-shell-viewport-view-mode))
-              (agent-shell-viewport-refresh)))
-          (switch-to-buffer viewport-buffer)
-          (when (derived-mode-p 'agent-shell-viewport-view-mode)
-            (goto-char (or (when-let* ((location)
-                                       (start (if (eq (map-elt location :region) :response)
-                                                  (agent-shell-viewport--response-start)
-                                                (agent-shell-viewport--prompt-start))))
-                             (min (+ start (map-elt location :offset)) (point-max)))
-                           (point-min)))))
-      (agent-shell-prompt-compose)))
-   (t
-    (user-error "Not in an agent-shell buffer"))))
+  (agent-shell-viewport--command 'toggle-reading))
 
 (cl-defun agent-shell--read-shell-buffer (&key prompt buffers force-short-names)
   "Read an `agent-shell-mode' buffer via `completing-read'.
@@ -2066,17 +1988,10 @@ icon characters do not participate in `completing-read' matching."
           candidates))
 
 (defun agent-shell-switch-buffer ()
-  "Switch to another `agent-shell-mode' buffer via `completing-read'.
-When `agent-shell-prefer-viewport-interaction' is non-nil and an
-associated viewport buffer exists, switch to that instead."
+  "Select another Agent Shell conversation."
   (interactive)
-  (let ((shell-buffer (agent-shell--read-shell-buffer
-                       :prompt "Switch to agent-shell buffer: ")))
-    (if-let* ((viewport (and agent-shell-prefer-viewport-interaction
-                              (agent-shell-viewport--buffer :shell-buffer shell-buffer
-                                                           :existing-only t))))
-        (switch-to-buffer viewport)
-      (agent-shell--display-buffer shell-buffer))))
+  (agent-shell--display-buffer
+   (agent-shell--read-shell-buffer :prompt "Switch to agent-shell buffer: ")))
 
 (defun agent-shell-version ()
   "Show `agent-shell' mode version."
@@ -2713,14 +2628,6 @@ Flow:
                       (not command))
              (agent-shell-heartbeat-start
               :heartbeat (map-elt agent-shell--state :heartbeat)))
-           (when-let* ((viewport-buffer (agent-shell-viewport--buffer
-                                         :shell-buffer shell-buffer
-                                         :existing-only t)))
-             (with-current-buffer viewport-buffer
-               (agent-shell-viewport-view-mode)
-               (agent-shell-viewport--initialize
-                :prompt  command
-                :response (agent-shell-viewport--response))))
            (when (agent-shell--initialize-client)
              (agent-shell--handle :command command :shell-buffer shell-buffer)))
           ;; Needs ACP subscriptions
@@ -3916,12 +3823,6 @@ Clears STATE's `:expanded-activity-group'."
               :navigation 'never
               :above-last-prompt (not (agent-shell--active-requests-p state)))
              (agent-shell-jump-to-latest-permission-button-row)
-             (when-let* (((map-elt state :buffer))
-                         (viewport-buffer (agent-shell-viewport--buffer
-                                           :shell-buffer (map-elt state :buffer)
-                                           :existing-only t)))
-               (with-current-buffer viewport-buffer
-                 (agent-shell-jump-to-latest-permission-button-row)))
              (let ((data (list (cons :request-id (map-elt acp-request 'id))
                                (cons :tool-call-id tool-call-id)
                                (cons :tool-call (map-nested-elt state (list :tool-calls tool-call-id))))))
@@ -4644,12 +4545,6 @@ For example, shut down ACP client."
               (when-let* ((diff-buf (map-elt tool-call-data :diff-buffer)))
                 (agent-shell-diff-kill-buffer diff-buf)))
             (map-elt (agent-shell--state) :tool-calls))
-    (when-let* (((map-elt (agent-shell--state) :buffer))
-                (viewport-buffer (agent-shell-viewport--buffer
-                                  :shell-buffer (map-elt (agent-shell--state) :buffer)
-                                  :existing-only t))
-                (buffer-live-p viewport-buffer))
-      (kill-buffer viewport-buffer))
     ;; Last, so the agent is gone before its working directory can be.
     (when (and agent-shell--pending-directory-cleanup
                (file-directory-p agent-shell--pending-directory-cleanup))
@@ -5232,7 +5127,6 @@ variable (see makunbound)"))
       (add-hook 'kill-emacs-query-functions
                 #'agent-shell--prompt-queue-confirm-kill-emacs)
       (add-hook 'change-major-mode-hook #'agent-shell--clean-up nil t)
-      (add-hook 'window-configuration-change-hook #'agent-shell--resize-header nil t)
       (agent-shell-ui-mode +1)
       (add-hook 'agent-shell-ui-post-expand-fragment-at-point-hook
                 #'agent-shell--render-markdown nil t)
@@ -5370,16 +5264,6 @@ variable (see makunbound)"))
 
 (cl-defun agent-shell--delete-fragment (&key state block-id)
   "Delete fragment with STATE and BLOCK-ID."
-  (when-let* (((map-elt state :buffer))
-              (viewport-buffer (agent-shell-viewport--buffer
-                                :shell-buffer (map-elt state :buffer)
-                                :existing-only t))
-              ;; Fragment deletion only makes sense when viewport is
-              ;; displaying conversation, never while it's an active compose buffer.
-              ((with-current-buffer viewport-buffer
-                 (derived-mode-p 'agent-shell-viewport-view-mode))))
-    (with-current-buffer viewport-buffer
-      (agent-shell-ui-delete-fragment :namespace-id (map-elt state :request-count) :block-id block-id :no-undo t)))
   (with-current-buffer (map-elt state :buffer)
     (unless (and (derived-mode-p 'agent-shell-mode)
                  (equal (current-buffer)
@@ -5390,20 +5274,7 @@ variable (see makunbound)"))
 (cl-defun agent-shell--collapse-fragment-group (&key state namespace-id block-id)
   "Collapse group header BLOCK-ID under NAMESPACE-ID in STATE's buffers.
 
-Mirrors `agent-shell--delete-fragment', applying to both the shell buffer
-and, when it is displaying the conversation, its viewport buffer.  Does
-nothing when BLOCK-ID names no rendered group header."
-  (when-let* (((map-elt state :buffer))
-              (viewport-buffer (agent-shell-viewport--buffer
-                                :shell-buffer (map-elt state :buffer)
-                                :existing-only t))
-              ;; Folding only makes sense when viewport is displaying
-              ;; conversation, never while it's an active compose buffer.
-              ((with-current-buffer viewport-buffer
-                 (derived-mode-p 'agent-shell-viewport-view-mode))))
-    (with-current-buffer viewport-buffer
-      (agent-shell-ui-set-group-collapsed-by-id
-       :namespace-id namespace-id :block-id block-id :collapsed t :no-undo t)))
+Leave the transcript alone when BLOCK-ID names no group header."
   (when-let* ((shell-buffer (map-elt state :buffer))
               ((buffer-live-p shell-buffer)))
     (with-current-buffer shell-buffer
@@ -5590,64 +5461,6 @@ with GROUP-EXPANDED as the group's initial fold state."
                "`")
            "Snippet\n\n```\n\\1\n```\n"
            label-right)))
-  (when-let* (((map-elt state :buffer))
-              (viewport-buffer (agent-shell-viewport--buffer
-                                :shell-buffer (map-elt state :buffer)
-                                :existing-only t))
-              ((with-current-buffer viewport-buffer
-                 (derived-mode-p 'agent-shell-viewport-view-mode))))
-    (with-current-buffer viewport-buffer
-      (let ((buffer-undo-list t)
-            (inhibit-read-only t)
-            (auto-scroll (shell-maker--should-auto-scroll-p)))
-        (when-let* ((range (agent-shell-ui-update-fragment
-                            (agent-shell-ui-make-fragment-model
-                             :namespace-id (or namespace-id
-                                               (map-elt state :request-count))
-                             :block-id block-id
-                             :label-left label-left
-                             :label-right label-right
-                             :body body
-                             :group-id group-id
-                             :group-label group-label
-                             :group-expanded group-expanded)
-                            :navigation navigation
-                            :append append
-                            :create-new create-new
-                            :expanded expanded
-                            :no-undo t))
-                    (padding-start (map-nested-elt range '(:padding :start)))
-                    (padding-end (map-nested-elt range '(:padding :end)))
-                    (block-start (map-nested-elt range '(:block :start)))
-                    (block-end (map-nested-elt range '(:block :end))))
-          ;; Restore point after narrowing to prevent scrolling
-          (save-excursion
-            ;; Apply markdown to body.
-            (save-restriction
-              (when-let* ((body-start (map-nested-elt range '(:body :start)))
-                          (body-end (map-nested-elt range '(:body :end))))
-                (narrow-to-region body-start body-end)
-                ;; Skip rendering when body is collapsed; it will be
-                ;; rendered on expand via
-                ;; `agent-shell-ui-post-expand-fragment-at-point-hook'.
-                (unless (agent-shell-ui--body-invisible-p (point-min) (point-max))
-                  (agent-shell--render-markdown :render-images render-body-images))))
-            ;; Note: For now, we're skipping applying markdown
-            ;; on left labels as they currently carry propertized text
-            ;; for statuses (ie. boxed).
-            ;;
-            ;; Apply markdown to right label.
-            (save-restriction
-              (when-let* ((label-right-start (map-nested-elt range '(:label-right :start)))
-                          (label-right-end (map-nested-elt range '(:label-right :end))))
-                (narrow-to-region label-right-start label-right-end)
-                ;; Labels are replaced whole, never appended to, so
-                ;; nothing more is coming.
-                (agent-shell--render-markdown :render-images nil
-                                              :external-renderers nil
-                                              :complete t))))
-          (when auto-scroll
-            (goto-char (point-max)))))))
   (with-current-buffer (map-elt state :buffer)
     (unless (and (derived-mode-p 'agent-shell-mode)
                  (equal (current-buffer)
@@ -5772,21 +5585,6 @@ Lands above the live prompt while
 which mid-turn is past whatever the user is typing."
   (agent-shell--flush-stream-render state)
   (let ((ns (or namespace-id (map-elt state :request-count))))
-    (when-let* (((map-elt state :buffer))
-                (viewport-buffer (agent-shell-viewport--buffer
-                                  :shell-buffer (map-elt state :buffer)
-                                  :existing-only t))
-                ((with-current-buffer viewport-buffer
-                   (derived-mode-p 'agent-shell-viewport-view-mode))))
-      (with-current-buffer viewport-buffer
-        (let ((inhibit-read-only t))
-          (agent-shell-ui-update-text
-           :namespace-id ns
-           :block-id block-id
-           :text text
-           :append append
-           :create-new create-new
-           :no-undo t))))
     (with-current-buffer (map-elt state :buffer)
       (let ((auto-scroll (eobp))
             (late-prompt-start (and agent-shell-persistent-prompt-enabled
@@ -6025,17 +5823,8 @@ Returns:
           (when inherit-env
             process-environment)))
 
-(defvar-local agent-shell--header-cache nil
-  "Cache for graphical headers (no need for regenerating regularly).
 
-A buffer-local hash table mapping cache keys to header strings.")
 
-(defvar-local agent-shell--header-last-model nil
-  "Header model from the last full header update.
-
-Reused by heartbeat ticks, refreshing only the animated frame, so the
-model (project lookup, context usage, model/mode names, menu keys,
-frame metrics, ...) is not rebuilt on every beat.")
 
 
 (defun agent-shell--session-id-indicator ()
@@ -6044,587 +5833,6 @@ frame metrics, ...) is not rebuilt on every beat.")
               (session-id (map-nested-elt (agent-shell--state) '(:session :id)))
               ((not (string-empty-p session-id))))
     (propertize session-id 'font-lock-face 'agent-shell-session-id)))
-
-(defun agent-shell--face-foreground (face)
-  "Return the foreground color for FACE, walking `:inherit' chains.
-FACE may be a face name symbol, an anonymous face plist (e.g. \\='(:foreground
-\"red\")), or a list of either.  Returns the color string or nil when
-unspecified."
-  (cond
-   ((null face) nil)
-   ((and (listp face) (keywordp (car face)))
-    (let ((val (plist-get face :foreground)))
-      (if (and (stringp val) (not (string= val "unspecified")))
-          val
-        (agent-shell--face-foreground (plist-get face :inherit)))))
-   ((listp face)
-    (seq-some #'agent-shell--face-foreground face))
-   ((symbolp face)
-    (let ((val (face-attribute face :foreground nil t)))
-      (when (stringp val) val)))))
-
-(defun agent-shell--svg-fill-color (face)
-  "Return foreground color for FACE as an `#rrggbb' hex string for SVG.
-Resolves FACE's `:inherit' chain and falls back to the `default' face
-so the result is always specified, then converts to hex.  The hex
-form is important because Emacs face foregrounds are often X11 color
-names (e.g., `Green3' for the standard `success' face) that SVG does
-not recognize — passing them through unconverted causes the renderer
-to fall back to black."
-  (let* ((name (or (agent-shell--face-foreground face)
-                   (face-attribute 'default :foreground)))
-         (rgb (and (stringp name) (color-name-to-rgb name))))
-    (if rgb
-        (apply #'color-rgb-to-hex (append rgb '(2)))
-      "#ffffff")))
-
-(defun agent-shell--header-width (buffer)
-  "Return the pixel width the header should be rendered at for BUFFER.
-
-The header image is sized to the widest window showing BUFFER rather than
-to the frame.  Nothing is drawn in the padding to the right of the header
-text (the image has no background), so a narrower image looks identical
-while rasterizing fewer pixels every time the busy indicator animates.  A
-window narrower than the header text clips it exactly as the frame-wide
-image already did.
-
-Falls back to the frame width when BUFFER is not displayed, which is also
-the safe upper bound.
-
-For a buffer shown in two side-by-side windows of 740 and 742 pixels,
-returns 742.  For the same buffer in no window, on a 1482 pixel frame,
-returns 1482."
-  (if-let* ((windows (get-buffer-window-list buffer nil t)))
-      (seq-max (seq-map #'window-pixel-width windows))
-    (frame-pixel-width)))
-
-(defun agent-shell--svg-text-width (node)
-  "Return the pixel width of header `text' NODE's tspans.
-
-Sums each tspan's text width and the `dx' gap preceding it.
-
-An estimate: the header SVG names the same font family and pixel size
-Emacs is using, but glyphs missing from that font (like \"➤\") fall back
-to whichever font each of Emacs and librsvg picks, and those can differ
-in width.  See `agent-shell--svg-content-width' for the slack added.
-
-For example, with \"Claude\" measuring 60 pixels and \"➤\" 15:
-
-  (agent-shell--svg-text-width
-   (dom-node \\='text \\='((x . \"79\"))
-             (dom-node \\='tspan nil \"Claude\")
-             (dom-node \\='tspan \\='((dx . \"8\")) \"➤\")))
-  => 83"
-  (seq-reduce (lambda (total child)
-                (if (and (consp child) (eq (dom-tag child) 'tspan))
-                    (+ total
-                       (string-to-number (format "%s" (or (dom-attr child 'dx) 0)))
-                       (string-pixel-width (or (car (dom-children child)) "")))
-                  total))
-              (dom-children node)
-              0))
-
-(defun agent-shell--svg-content-width (svg)
-  "Return the pixel width SVG's text rows reach.
-
-The widest row wins, each measured from its own `x' offset, so the result
-is where the rightmost drawn text ends, plus slack.
-
-Each tspan adds a `frame-char-width' of slack, since librsvg may render
-fallback glyphs wider than `string-pixel-width' measured them, and that
-error builds up along a row.
-
-For example, with a 10 pixel `frame-char-width', an SVG whose top row
-starts at x 79, measures 634 and has 7 tspans, and whose bottom row
-starts at x 79, measures 168 and has 3 tspans, returns 783."
-  (seq-reduce (lambda (widest node)
-                (max widest (+ (string-to-number (format "%s" (dom-attr node 'x)))
-                               (agent-shell--svg-text-width node)
-                               (* (frame-char-width)
-                                  (length (dom-by-tag node 'tspan))))))
-              (dom-by-tag svg 'text)
-              0))
-
-(defun agent-shell--resize-header ()
-  "Re-render the header when the width it was rendered at no longer applies.
-
-The header image is sized to the window (see `agent-shell--header-width'),
-so text too long for the window is clipped by the image itself.  Widening
-the window, typically by deleting the one beside it, has to rebuild the
-image or that clipping would persist in the wider window.
-
-On `window-configuration-change-hook', so keep the common case, where the
-width is unchanged, down to a comparison."
-  (when (and (derived-mode-p 'agent-shell-mode)
-             agent-shell--header-last-model
-             (/= (map-elt agent-shell--header-last-model :width)
-                 (agent-shell--header-width (current-buffer))))
-    (agent-shell--update-header-and-mode-line)))
-
-(cl-defun agent-shell--make-header-model (state &key position status key-hints menu-keys width)
-  "Create a header model alist from STATE and the given header fields.
-The model contains all inputs needed to render the header.  POSITION,
-STATUS, KEY-HINTS and MENU-KEYS are as documented in
-`agent-shell--make-header'.  WIDTH is the pixel width to render at,
-defaulting to the frame width."
-  `((:buffer-name . ,(map-nested-elt state '(:agent-config :buffer-name)))
-    (:icon-name . ,(map-nested-elt state '(:agent-config :icon-name)))
-    (:model-id . ,(map-nested-elt state '(:session :model-id)))
-    (:model-name . ,(agent-shell-get-model-name state))
-    (:thought-level-id . ,(agent-shell--current-thought-level-id state))
-    (:thought-level-name . ,(agent-shell-get-thought-level-name state))
-    (:mode-id . ,(map-nested-elt state '(:session :mode-id)))
-    (:mode-name . ,(agent-shell-get-mode-name state))
-    (:project-name . ,(agent-shell--project-name))
-    (:session-id . ,(agent-shell--session-id-indicator))
-    (:width . ,(or width (frame-pixel-width)))
-    (:font-height . ,(frame-char-height))
-    (:font-family . ,(face-attribute 'default :family))
-    (:font-size . ,(if-let* (((display-graphic-p))
-                             (font (face-attribute 'default :font))
-                             ((fontp font))
-                             (size (font-get font :size))
-                             ((> size 0)))
-                       size
-                     (frame-char-height)))
-    (:background-mode . ,(frame-parameter nil 'background-mode))
-    (:context-indicator . ,(agent-shell--context-usage-indicator))
-    (:cost-indicator . ,(agent-shell--cost-indicator))
-    (:busy-indicator-frame . ,(agent-shell--busy-indicator-frame))
-    (:position . ,position)
-    (:status . ,status)
-    (:key-hints . ,key-hints)
-    (:menu-keys . ,menu-keys)))
-
-(defun agent-shell--header-cache-key (model)
-  "Generate a cache key from header MODEL.
-Joins all values from the model alist."
-  (mapconcat (lambda (pair) (format "%s" (cdr pair)))
-             model "|"))
-
-(cl-defun agent-shell--make-header (state &key position status key-hints menu-keys)
-  "Return header text for current STATE.
-
-STATE should contain :agent-config with :icon-name, :buffer-name, and
-:session with :mode-id and :modes for displaying the current session mode.
-
-POSITION: Optional string rendered before the project on the bottom line
-\(e.g. \"1/3\").  Honors text-property face for foreground color.
-
-STATUS: Optional string rendered at the end of the bottom line (e.g.
-propertize \"Edit\" with `success' face).  Honors text-property face for
-foreground color.
-
-KEY-HINTS is a list of alists defining the key hint row to display, each with:
-  :key         - Key string (e.g., \"n\")
-  :description - Description to display (e.g., \"next hunk\")
-
-MENU-KEYS is an alist mapping each clickable label to the key description
-string shown in its help-echo tooltip, each with:
-  :model         - Key that opens the model menu
-  :mode          - Key that opens the session mode menu
-  :thought-level - Key that opens the thought level menu"
-  (unless state
-    (error "STATE is required"))
-  (agent-shell--render-header-model
-   (agent-shell--make-header-model state :position position :status status
-                                   :key-hints key-hints :menu-keys menu-keys)))
-
-(defun agent-shell--svg-header-geometry (header-model)
-  "Return pixel geometry for HEADER-MODEL's SVG header as an alist.
-
-Layout is:
-
-  +------+
-  | icon | Top text line
-  |      | Bottom text line
-  +------+
-  Key hints row (optional, last row)
-
-For a 21px char height and 16px font, with no key hints:
-
-  ((:char-height . 21)
-   (:font-size . 16)
-   (:image-height . 63)
-   (:image-width . 63)
-   (:text-height . 21)
-   (:total-height . 79)
-   (:icon-x . 6)
-   (:icon-y . 8)
-   (:icon-text-x . 79)
-   (:icon-text-y . 31)
-   (:key-hints-x . 6)
-   (:key-hints-y . 79))"
-  (let* ((char-height (map-elt header-model :font-height))
-         (font-size (map-elt header-model :font-size))
-         (has-key-hints (and (map-elt header-model :key-hints) t))
-         (image-height (* 3 char-height))
-         (text-height char-height)
-         (top-padding-height (/ font-size 2))
-         (bottom-padding-height (if has-key-hints
-                                    (+ text-height top-padding-height)
-                                  top-padding-height))
-         ;; Match the natural inter-line stride between top and bottom
-         ;; text rows so the key hints row sits the same vertical
-         ;; distance below the bottom row.
-         (row-spacing (if has-key-hints (- char-height font-size) 0))
-         (icon-x 6))
-    `((:char-height . ,char-height)
-      (:font-size . ,font-size)
-      (:image-height . ,image-height)
-      (:image-width . ,image-height)
-      (:text-height . ,text-height)
-      (:total-height . ,(+ image-height row-spacing top-padding-height bottom-padding-height))
-      (:icon-x . ,icon-x)
-      (:icon-y . ,top-padding-height)
-      (:icon-text-x . ,(+ icon-x image-height 10))
-      (:icon-text-y . ,(+ top-padding-height char-height (/ (- char-height font-size) 2)))
-      (:key-hints-x . ,icon-x)
-      (:key-hints-y . ,(+ image-height font-size row-spacing)))))
-
-(defun agent-shell--render-header-model (header-model)
-  "Render HEADER-MODEL to a header string, caching the result.
-
-HEADER-MODEL is an alist produced by `agent-shell--make-header-model',
-holding every input needed to render, including the menu keys.
-
-Rendering builds the whole propertized header string, including three
-clickable menu keymaps, so it is expensive relative to a heartbeat tick.
-The result is cached in `agent-shell--header-cache' keyed on the model.
-During busy animation only the frame glyph varies, so ticks cycle through
-a small fixed set of keys and become cache hits after the first animation
-cycle.  The cache is cleared on every full header update (see
-`agent-shell--update-header-and-mode-line'), which bounds its size and
-keeps entries fresh."
-  (unless (memq agent-shell-header-style '(none nil))
-    (unless agent-shell--header-cache
-      (setq agent-shell--header-cache (make-hash-table :test #'equal)))
-    (let ((cache-key (agent-shell--header-cache-key header-model)))
-      (or (map-elt agent-shell--header-cache cache-key)
-          (let ((header (agent-shell--render-header-model-uncached header-model)))
-            (map-put! agent-shell--header-cache cache-key header)
-            header)))))
-
-(defun agent-shell--render-header-model-uncached (header-model)
-  "Render HEADER-MODEL to a header string without caching."
-  (let* ((key-hints (map-elt header-model :key-hints))
-         (menu-keys (map-elt header-model :menu-keys))
-         (model-binding (map-elt menu-keys :model))
-         (mode-binding (map-elt menu-keys :mode))
-         (thought-level-binding (map-elt menu-keys :thought-level))
-         (help-hint (seq-find (lambda (b)
-                                (equal (map-elt b :description) "Help"))
-                              key-hints))
-         (help-chunk (when help-hint
-                       (concat (propertize (map-elt help-hint :key)
-                                           'face 'agent-shell-key-binding)
-                               " "
-                               (map-elt help-hint :description))))
-         (text-header (format " %s%s%s%s%s ➤ %s%s%s%s%s%s"
-                              (cond
-                               ((and (map-elt header-model :position)
-                                     (map-elt header-model :status))
-                                (concat (map-elt header-model :position) " "
-                                        (map-elt header-model :status)
-                                        (when help-chunk (concat " " help-chunk))
-                                        " ➤ "))
-                               ((map-elt header-model :position)
-                                (concat (map-elt header-model :position)
-                                        (when help-chunk (concat " " help-chunk))
-                                        " ➤ "))
-                               (t ""))
-                              (propertize (map-elt header-model :buffer-name)
-                                          'font-lock-face 'agent-shell-buffer-name)
-                              (if (map-elt header-model :model-name)
-                                  (concat " ➤ " (propertize (map-elt header-model :model-name)
-                                                            'font-lock-face 'agent-shell-model
-                                                            'help-echo (concat "Open LLM model menu "
-                                                                               (when model-binding
-                                                                                 (propertize model-binding 'face 'agent-shell-key-binding)))
-                                                            'mouse-face 'mode-line-highlight
-                                                            'local-map (let ((map (make-sparse-keymap)))
-                                                                         (define-key map [header-line down-mouse-1] #'ignore)
-                                                                         (define-key map [header-line mouse-1]
-                                                                                     (agent-shell--mode-line-model-menu))
-                                                                         map)))
-                                "")
-                              (if (map-elt header-model :thought-level-name)
-                                  (concat " ➤ " (propertize (map-elt header-model :thought-level-name)
-                                                            'font-lock-face 'agent-shell-thought-level
-                                                            'help-echo (concat "Open thought level menu "
-                                                                               (when thought-level-binding
-                                                                                 (propertize thought-level-binding 'face 'agent-shell-key-binding)))
-                                                            'mouse-face 'mode-line-highlight
-                                                            'local-map (let ((map (make-sparse-keymap)))
-                                                                         (define-key map [header-line down-mouse-1] #'ignore)
-                                                                         (define-key map [header-line mouse-1]
-                                                                                     (agent-shell--mode-line-thought-level-menu))
-                                                                         map)))
-                                "")
-                              (if (map-elt header-model :mode-name)
-                                  (concat " ➤ " (propertize (map-elt header-model :mode-name)
-                                                            'font-lock-face 'agent-shell-session-mode
-                                                            'help-echo (concat "Open session mode menu "
-                                                                               (when mode-binding
-                                                                                 (propertize mode-binding 'face 'agent-shell-key-binding)))
-                                                            'mouse-face 'mode-line-highlight
-                                                            'local-map (let ((map (make-sparse-keymap)))
-                                                                         (define-key map [header-line down-mouse-1] #'ignore)
-                                                                         (define-key map [header-line mouse-1]
-                                                                                     (agent-shell--mode-line-mode-menu))
-                                                                         map)))
-                                "")
-                              (propertize (map-elt header-model :project-name) 'font-lock-face 'agent-shell-session-directory)
-                              (if (map-elt header-model :session-id)
-                                  (concat " ➤ " (map-elt header-model :session-id))
-                                "")
-                              (if (map-elt header-model :context-indicator)
-                                  (concat (if (> (length (map-elt header-model :context-indicator)) 1)
-                                              " ➤ "
-                                            " ")
-                                          (map-elt header-model :context-indicator))
-                                "")
-                              (if (map-elt header-model :cost-indicator)
-                                  (concat " ➤ " (map-elt header-model :cost-indicator))
-                                "")
-                              (if (and (map-elt header-model :status)
-                                       (not (map-elt header-model :position)))
-                                  (concat " ➤ " (map-elt header-model :status))
-                                "")
-                              (if (map-elt header-model :busy-indicator-frame)
-                                  (map-elt header-model :busy-indicator-frame)
-                                ""))))
-    (pcase agent-shell-header-style
-      ((or 'none (pred null)) nil)
-      ('text text-header)
-      ('graphical
-       (if (image-type-available-p 'svg)
-           ;; +------+
-           ;; | icon | Top text line
-           ;; |      | Bottom text line
-           ;; +------+
-           ;; Key hints row (optional, last row)
-           ;; Caching is handled by `agent-shell--render-header-model'.
-           (let* ((geometry (agent-shell--svg-header-geometry header-model))
-                  (char-height (map-elt geometry :char-height))
-                  (font-size (map-elt geometry :font-size))
-                  (font-family (map-elt header-model :font-family))
-                  (image-height (map-elt geometry :image-height))
-                  (image-width (map-elt geometry :image-width))
-                  (text-height (map-elt geometry :text-height))
-                  (total-height (map-elt geometry :total-height))
-                  (icon-x (map-elt geometry :icon-x))
-                  (icon-y (map-elt geometry :icon-y))
-                  (icon-text-x (map-elt geometry :icon-text-x))
-                  (icon-text-y (map-elt geometry :icon-text-y))
-                  (key-hints-x (map-elt geometry :key-hints-x))
-                  (key-hints-y (map-elt geometry :key-hints-y))
-                  (svg (svg-create (map-elt header-model :width) total-height))
-                  (icon-filename
-                   (if (map-elt header-model :icon-name)
-                       (agent-shell--fetch-agent-icon (map-elt header-model :icon-name))
-                     (agent-shell--make-agent-fallback-icon (map-elt header-model :buffer-name) 100)))
-                  (image-type (or (agent-shell--image-type-to-mime icon-filename)
-                                  "image/png")))
-             ;; Icon
-             (when (and icon-filename image-type)
-               (svg-embed svg icon-filename
-                          image-type nil
-                          :x icon-x :y icon-y :width image-width :height image-height))
-             ;; Top text line
-             (svg--append svg (let ((text-node (dom-node 'text
-                                                         `((x . ,icon-text-x)
-                                                           (y . ,icon-text-y)
-                                                           (font-size . ,font-size)
-                                                           (font-family . ,font-family)))))
-                                ;; Agent name
-                                (dom-append-child text-node
-                                                  (dom-node 'tspan
-                                                            `((fill . ,(agent-shell--svg-fill-color 'agent-shell-buffer-name)))
-                                                            (map-elt header-model :buffer-name)))
-                                ;; Model name (optional)
-                                (when (map-elt header-model :model-name)
-                                  ;; Add separator arrow
-                                  (dom-append-child text-node
-                                                    (dom-node 'tspan
-                                                              `((fill . ,(agent-shell--svg-fill-color 'default))
-                                                                (dx . "8"))
-                                                              "➤"))
-                                  ;; Add model name
-                                  (dom-append-child text-node
-                                                    (dom-node 'tspan
-                                                              `((fill . ,(agent-shell--svg-fill-color 'agent-shell-model))
-                                                                (dx . "8"))
-                                                              (map-elt header-model :model-name))))
-                                ;; Thought level (optional)
-                                (when (map-elt header-model :thought-level-id)
-                                  (dom-append-child text-node
-                                                    (dom-node 'tspan
-                                                              `((fill . ,(agent-shell--svg-fill-color 'default))
-                                                                (dx . "8"))
-                                                              "➤"))
-                                  (dom-append-child text-node
-                                                    (dom-node 'tspan
-                                                              `((fill . ,(agent-shell--svg-fill-color 'agent-shell-thought-level))
-                                                                (dx . "8"))
-                                                              (map-elt header-model :thought-level-name))))
-                                ;; Session mode (optional)
-                                (when (map-elt header-model :mode-name)
-                                  ;; Add separator arrow
-                                  (dom-append-child text-node
-                                                    (dom-node 'tspan
-                                                              `((fill . ,(agent-shell--svg-fill-color 'default))
-                                                                (dx . "8"))
-                                                              "➤"))
-                                  ;; Add session mode text
-                                  (dom-append-child text-node
-                                                    (dom-node 'tspan
-                                                              `((fill . ,(agent-shell--svg-fill-color 'agent-shell-session-mode))
-                                                                (dx . "8"))
-                                                              (map-elt header-model :mode-name))))
-                                (when (map-elt header-model :context-indicator)
-                                  (when (> (length (map-elt header-model :context-indicator)) 1)
-                                    ;; Add separator arrow
-                                    (dom-append-child text-node
-                                                      (dom-node 'tspan
-                                                                `((fill . ,(agent-shell--svg-fill-color 'default))
-                                                                  (dx . "8"))
-                                                                "➤")))
-                                  ;; Add context indicator
-                                  (dom-append-child text-node
-                                                    (dom-node 'tspan
-                                                              `((fill . ,(agent-shell--svg-fill-color
-                                                                          (or (get-text-property 0 'face (map-elt header-model :context-indicator))
-                                                                              'default)))
-                                                                (dx . "8"))
-                                                              (format-mode-line (map-elt header-model :context-indicator)))))
-                                ;; Cost (optional)
-                                (when (map-elt header-model :cost-indicator)
-                                  (dom-append-child text-node
-                                                    (dom-node 'tspan
-                                                              `((fill . ,(agent-shell--svg-fill-color 'default))
-                                                                (dx . "8"))
-                                                              "➤"))
-                                  (dom-append-child text-node
-                                                    (dom-node 'tspan
-                                                              `((fill . ,(agent-shell--svg-fill-color
-                                                                          (or (get-text-property 0 'face (map-elt header-model :cost-indicator))
-                                                                              'default)))
-                                                                (dx . "8"))
-                                                              (substring-no-properties (map-elt header-model :cost-indicator)))))
-                                text-node))
-             ;; Bottom text line
-             (svg--append svg (let ((text-node (dom-node 'text
-                                                         `((x . ,icon-text-x)
-                                                           (y . ,(+ icon-text-y text-height (- char-height font-size)))
-                                                           (font-size . ,font-size)
-                                                           (font-family . ,font-family)))))
-                                ;; Position (optional, before project)
-                                (when (map-elt header-model :position)
-                                  (dom-append-child text-node
-                                                    (dom-node 'tspan
-                                                              `((fill . ,(agent-shell--svg-fill-color
-                                                                          (or (get-text-property 0 'face (map-elt header-model :position))
-                                                                              'default))))
-                                                              (substring-no-properties (map-elt header-model :position))))
-                                  (dom-append-child text-node
-                                                    (dom-node 'tspan
-                                                              `((fill . ,(agent-shell--svg-fill-color 'default))
-                                                                (dx . "8"))
-                                                              "➤")))
-                                ;; Directory path
-                                (dom-append-child text-node
-                                                  (dom-node 'tspan
-                                                            `((fill . ,(agent-shell--svg-fill-color 'agent-shell-session-directory))
-                                                              ,@(when (map-elt header-model :position) '((dx . "8"))))
-                                                            (map-elt header-model :project-name)))
-                                ;; Session ID (optional)
-                                (when (map-elt header-model :session-id)
-                                  ;; Separator arrow (default foreground)
-                                  (dom-append-child text-node
-                                                    (dom-node 'tspan
-                                                              `((fill . ,(agent-shell--svg-fill-color 'default))
-                                                                (dx . "8"))
-                                                              "➤"))
-                                  ;; Session ID text
-                                  (dom-append-child text-node
-                                                    (dom-node 'tspan
-                                                              `((fill . ,(agent-shell--svg-fill-color 'agent-shell-session-id))
-                                                                (dx . "8"))
-                                                              (substring-no-properties (map-elt header-model :session-id)))))
-                                ;; Status (optional)
-                                (when (map-elt header-model :status)
-                                  (dom-append-child text-node
-                                                    (dom-node 'tspan
-                                                              `((fill . ,(agent-shell--svg-fill-color 'default))
-                                                                (dx . "8"))
-                                                              "➤"))
-                                  (dom-append-child text-node
-                                                    (dom-node 'tspan
-                                                              `((fill . ,(agent-shell--svg-fill-color
-                                                                          (or (get-text-property 0 'face (map-elt header-model :status))
-                                                                              'default)))
-                                                                (dx . "8"))
-                                                              (substring-no-properties (map-elt header-model :status)))))
-                                (when (map-elt header-model :busy-indicator-frame)
-                                  (dom-append-child text-node
-                                                    (dom-node 'tspan
-                                                              `((fill . ,(agent-shell--svg-fill-color 'default))
-                                                                (dx . "8"))
-                                                              (map-elt header-model :busy-indicator-frame))))
-                                text-node))
-             ;; Key hints row (last row if key hints present)
-             (when key-hints
-               (svg--append svg (let ((text-node (dom-node 'text
-                                                           `((x . ,key-hints-x)
-                                                             (y . ,key-hints-y)
-                                                             (font-size . ,font-size)
-                                                           (font-family . ,font-family))))
-                                      (first t))
-                                  (dolist (hint key-hints)
-                                    (when (map-elt hint :description)
-                                      ;; Add key (XML-escape angle brackets)
-                                      (dom-append-child text-node
-                                                        (dom-node 'tspan
-                                                                  `((fill . ,(agent-shell--svg-fill-color 'agent-shell-key-binding))
-                                                                    ,@(unless first '((dx . "8"))))
-                                                                  (replace-regexp-in-string
-                                                                   "<" "&lt;"
-                                                                   (replace-regexp-in-string
-                                                                    ">" "&gt;"
-                                                                    (map-elt hint :key)))))
-                                      (setq first nil)
-                                      ;; Add space and description
-                                      (dom-append-child text-node
-                                                        (dom-node 'tspan
-                                                                  `((fill . ,(agent-shell--svg-fill-color 'font-lock-comment-face))
-                                                                    (dx . "8"))
-                                                                  (map-elt hint :description)))))
-                                  text-node)))
-             ;; Shrink the canvas to what was actually drawn.  Every
-             ;; pixel of this image is redrawn on each beat of the busy
-             ;; animation, so a frame-wide canvas pays to blit padding
-             ;; nothing is drawn on.  Overshooting is harmless (the
-             ;; padding is transparent); undershooting would clip text,
-             ;; so the margin is generous.
-             (dom-set-attribute svg 'width
-                                (min (dom-attr svg 'width)
-                                     (max (+ icon-x image-width 16)
-                                          (+ (agent-shell--svg-content-width svg) 16))))
-             (let ((result (propertize
-                            (format " %s" (with-temp-buffer
-                                            (svg-insert-image svg)
-                                            (buffer-string)))
-                            'help-echo "Open settings menu"
-                            'mouse-face 'mode-line-highlight
-                            'local-map (let ((map (make-sparse-keymap)))
-                                         (define-key map [header-line down-mouse-1] #'ignore)
-                                         (define-key map [header-line mouse-1]
-                                                     (agent-shell--mode-line-combined-menu))
-                                         map))))
-               result))
-         text-header))
-      (_ text-header))))
 
 (defun agent-shell--image-type-to-mime (filename)
   "Convert image type from FILENAME to MIME type string.
@@ -6636,45 +5844,12 @@ Returns a MIME type like \"image/png\" or \"image/jpeg\"."
       (_ (format "image/%s" type)))))
 
 (cl-defun agent-shell--update-header-and-mode-line (&key cache-enabled)
-  "Update header and mode line based on `agent-shell-header-style'.
-
-With CACHE-ENABLED non-nil (used by heartbeat ticks), reuse the model
-from the last full update and refresh only the animated busy frame,
-avoiding a full rebuild.  With CACHE-ENABLED nil (a full update), rebuild
-everything and clear the render cache."
+  "Refresh the shell's mode line and notify the presentation adapters.
+CACHE-ENABLED is accepted for callers such as the native heartbeat."
+  (ignore cache-enabled)
   (unless (derived-mode-p 'agent-shell-mode)
     (error "Not in a shell"))
-  ;; A full update means some non-animation input changed, so drop the
-  ;; render cache.  This bounds its size to the animation's frame count
-  ;; and keeps entries fresh.  Cached (busy tick) updates keep it.
-  (unless cache-enabled
-    (setq agent-shell--header-cache nil))
-  (setq header-line-format
-        (agent-shell--render-header-model
-         (if (and cache-enabled agent-shell--header-last-model)
-             (agent-shell--header-model-refresh-frame agent-shell--header-last-model)
-           (setq agent-shell--header-last-model
-                 (agent-shell--make-header-model
-                  (agent-shell--state)
-                  :width (agent-shell--header-width (current-buffer))
-                  :menu-keys `((:model . ,(key-description (where-is-internal
-                                                            'agent-shell-set-session-model
-                                                            agent-shell-mode-map t)))
-                               (:mode . ,(key-description (where-is-internal
-                                                           'agent-shell-set-session-mode
-                                                           agent-shell-mode-map t)))
-                               (:thought-level . ,(key-description (where-is-internal
-                                                                    'agent-shell-set-session-thought-level
-                                                                    agent-shell-mode-map t)))))))))
-  (when (memq agent-shell-header-style '(text none nil))
-    (force-mode-line-update)))
-
-(defun agent-shell--header-model-refresh-frame (model)
-  "Return a copy of MODEL with its busy-indicator frame refreshed.
-Copies so the cached MODEL is left untouched."
-  (let ((copy (copy-alist model)))
-    (map-put! copy :busy-indicator-frame (agent-shell--busy-indicator-frame))
-    copy))
+  (force-mode-line-update))
 
 (defun agent-shell--image-extension-from-content-type ()
   "Return an image file extension for the response `Content-Type', or nil.
@@ -8779,8 +7954,7 @@ The agent config's `:mcp-servers' take precedence over the global
                        :acp-notification
                        (agent-shell--adapt-notification
                         :state state
-                        :acp-notification acp-notification)
-                       )))
+                        :acp-notification acp-notification))))
   (acp-subscribe-to-requests
    :client (map-elt state :client)
    :on-request (lambda (acp-request)
@@ -9257,16 +8431,6 @@ reads the buffer's prompt capabilities."
                    (agent-shell--indent-markdown-headers expanded-prompt))
      :file-path agent-shell--transcript-file)
 
-    (when-let* ((viewport-buffer (agent-shell-viewport--buffer
-                                  :shell-buffer shell-buffer
-                                  :existing-only t)))
-      (with-current-buffer viewport-buffer
-        ;; Refresh the viewport to show the just-sent prompt, but only
-        ;; when it's displaying the conversation. Don't interrupt
-        ;; any potential prompt crafting (ie. edit mode).
-        (when (derived-mode-p 'agent-shell-viewport-view-mode)
-          (agent-shell-viewport--initialize
-           :prompt prompt))))
 
     (agent-shell--send-request
      :state agent-shell--state
@@ -9328,16 +8492,6 @@ reads the buffer's prompt capabilities."
                         :event 'turn-complete
                         :data data)
                        (agent-shell--start-idle-timer :event 'turn-complete :data data))
-                     ;; Update viewport header (longer busy)
-                     (when-let* ((viewport-buffer (agent-shell-viewport--buffer
-                                                   :shell-buffer shell-buffer
-                                                   :existing-only t)))
-                       (with-current-buffer viewport-buffer
-                         ;; Streaming renders into the viewport too, so it
-                         ;; holds back the same trailing markup.
-                         (when (derived-mode-p 'agent-shell-viewport-view-mode)
-                           (agent-shell--render-deferred-markup))
-                         (agent-shell-viewport--update-header)))
                      (cond
                       (success
                        (agent-shell--prompt-queue-process-next))
@@ -9366,13 +8520,7 @@ Continue?" (agent-shell--prompt-queue-summary)))
                    (funcall (agent-shell--make-error-handler :state agent-shell--state :shell-buffer shell-buffer)
                             acp-error raw-message)
                    (agent-shell-heartbeat-stop
-                    :heartbeat (map-elt agent-shell--state :heartbeat))
-                   ;; Update viewport header (longer busy)
-                   (when-let* ((viewport-buffer (agent-shell-viewport--buffer
-                                                 :shell-buffer shell-buffer
-                                                 :existing-only t)))
-                     (with-current-buffer viewport-buffer
-                       (agent-shell-viewport--update-header)))))))
+                    :heartbeat (map-elt agent-shell--state :heartbeat))))))
 
 ;;; Projects
 
@@ -9473,22 +8621,7 @@ it aligns with the start of the response text copied into the viewport."
                                            'shell-maker--marker t)))
       (next-single-property-change marker 'shell-maker--marker nil (point-max)))))
 
-(defun agent-shell--point-location (prompt-start response-start)
-  "Return point's location as an alist, or nil.
-The alist has :region (:prompt or :response) and :offset (point's distance
-from that region's start).  :region is :response when point is at or past
-RESPONSE-START, else :prompt when at or past PROMPT-START.  PROMPT-START and
-RESPONSE-START are buffer positions or nil.
 
-The prompt and response text is shared between a shell and its viewport, so
-a location captured in one maps 1:1 into the other.  For example, point 5
-characters into the response returns:
-
-  ((:region . :response) (:offset . 5))"
-  (cond ((and response-start (>= (point) response-start))
-         `((:region . :response) (:offset . ,(- (point) response-start))))
-        ((and prompt-start (>= (point) prompt-start))
-         `((:region . :prompt) (:offset . ,(- (point) prompt-start))))))
 
 (defun agent-shell-interaction-at-point ()
   "Return the interaction at point in the shell buffer.
@@ -9501,17 +8634,10 @@ Result is of the form ((:prompt . PROMPT) (:response . RESPONSE))."
       (:response . ,(cdr result)))))
 
 (defun agent-shell--current-shell ()
-  "Current shell for viewport or shell buffer."
-  (cond ((derived-mode-p 'agent-shell-mode)
-         (current-buffer))
-        ((or (derived-mode-p 'agent-shell-viewport-view-mode)
-             (derived-mode-p 'agent-shell-viewport-edit-mode))
-         (seq-first (seq-filter (lambda (shell-buffer)
-                                  (equal (agent-shell-viewport--buffer
-                                          :shell-buffer shell-buffer
-                                          :existing-only t)
-                                         (current-buffer)))
-                                (agent-shell-buffers))))))
+  "Return the execution buffer associated with the current buffer."
+  (if (derived-mode-p 'agent-shell-mode)
+      (current-buffer)
+    (agent-shell-viewport--shell-buffer)))
 
 ;;;###autoload
 (cl-defun agent-shell-shell-buffer (&key viewport-buffer no-error no-create)
@@ -10173,14 +9299,7 @@ MESSAGE-TEXT: Optional message to display after sending the response."
       (message "%s" message-text))
     ;; Jump to any remaining permission buttons, or go to end of buffer.
     (or (agent-shell-jump-to-latest-permission-button-row)
-        (goto-char (point-max)))
-    (when-let* (((map-elt state :buffer))
-                (viewport-buffer (agent-shell-viewport--buffer
-                                  :shell-buffer (map-elt state :buffer)
-                                  :existing-only t)))
-      (with-current-buffer viewport-buffer
-        (or (agent-shell-jump-to-latest-permission-button-row)
-            (goto-char (point-max)))))))
+        (goto-char (point-max)))))
 
 (cl-defun agent-shell--resolve-permission-choice-to-action (&key choice actions)
   "Resolve `agent-shell-diff' CHOICE to permission action from ACTIONS.
@@ -11072,8 +10191,7 @@ indicator (see `agent-shell-busy-indicator-frames' and
 
 For example, with both set to \"(busy)\", a turn redraws on its starting
 tick, its first busy tick and its ending tick, and on none in between."
-  (let ((shell-frames nil)
-        (viewport-frames nil))
+  (let ((shell-frames nil))
     (lambda (_heartbeat status)
       (when-let* (((buffer-live-p shell-buffer))
                   (frames (with-current-buffer shell-buffer
@@ -11093,18 +10211,7 @@ tick, its first busy tick and its ending tick, and on none in between."
                  :cache-enabled (eq status 'busy))
                 (when agent-shell-chat-mode
                   (agent-shell-chat--animate-live-marker))))
-          (setq shell-frames nil))
-        (when-let* ((viewport-buffer (agent-shell-viewport--buffer
-                                      :shell-buffer shell-buffer
-                                      :existing-only t)))
-          (if (or (eq status 'ended)
-                  (get-buffer-window viewport-buffer t))
-              (unless (and (eq status 'busy)
-                           (equal frames viewport-frames))
-                (setq viewport-frames frames)
-                (with-current-buffer viewport-buffer
-                  (agent-shell-viewport--update-header)))
-            (setq viewport-frames nil)))))))
+          (setq shell-frames nil))))))
 
 (defun agent-shell--mode-line-model-menu ()
   "Build a menu keymap for selecting a model from the mode line.
@@ -12002,18 +11109,14 @@ redisplay hooks is unsafe."
 Installs buffer-local window-change handlers (see
 `agent-shell--realign-on-change').  Being buffer-local they run only
 for this buffer's windows and are removed automatically when the
-buffer is killed.  Added to `agent-shell-mode-hook' and
-`agent-shell-viewport-view-mode-hook' so both the shell and its
-viewport realign; a same-size window switch also fires the
-buffer-change hook, so first display is covered too."
+buffer is killed.  Added to `agent-shell-mode-hook'. A same-size window switch also
+fires the buffer-change hook."
   (add-hook 'window-size-change-functions
             #'agent-shell--realign-on-change nil t)
   (add-hook 'window-buffer-change-functions
             #'agent-shell--realign-on-change nil t))
 
 (add-hook 'agent-shell-mode-hook #'agent-shell--enable-realign)
-(add-hook 'agent-shell-viewport-view-mode-hook
-          #'agent-shell--enable-realign)
 
 (provide 'agent-shell)
 

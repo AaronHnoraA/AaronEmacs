@@ -1190,14 +1190,9 @@ settled form stays as the only record of what was asked."
      (map-nested-elt state (list :tool-calls tool-call-id :raw-input)))))
 
 (cl-defun agent-shell-elicitation--jump-in-all-buffers (&key state)
-  "Reveal STATE's latest form in the shell buffer and its viewport."
+  "Reveal STATE's latest form in the shell buffer."
   (with-current-buffer (map-elt state :buffer)
-    (agent-shell-elicitation-jump-to-latest-form))
-  (when-let* ((viewport-buffer (agent-shell-viewport--buffer
-                               :shell-buffer (map-elt state :buffer)
-                               :existing-only t)))
-    (with-current-buffer viewport-buffer
-      (agent-shell-elicitation-jump-to-latest-form))))
+    (agent-shell-elicitation-jump-to-latest-form)))
 
 (cl-defun agent-shell-elicitation--respond (&key state id action)
   "Answer elicitation ID in STATE with ACTION and settle its form.

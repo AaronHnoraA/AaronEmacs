@@ -25,7 +25,7 @@
       (+agent-render-flush)
       (should (equal (reverse seen) '(1 2))))))
 
-(ert-deftest +agent-render-uses-unmodified-package-implementations ()
+(ert-deftest +agent-render-uses-owned-and-pinned-package-implementations ()
   (dolist (entry '((agent-shell . agent-shell) (acp . acp-make-client) (shell-maker . shell-maker-start)))
     (let* ((package (car entry))
            (source (locate-library (symbol-name package)))

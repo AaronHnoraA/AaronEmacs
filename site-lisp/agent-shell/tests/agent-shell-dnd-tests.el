@@ -227,18 +227,6 @@ The handler goes ahead of Emacs's own, the host form still reaches
     (should-not (rassq 'agent-shell--dnd-handle-file-url
                        (default-value 'dnd-protocol-alist)))))
 
-(ert-deftest agent-shell-viewport-modes-enable-dnd-test ()
-  "Both viewport buffers handle dropped files themselves."
-  (cl-letf (((symbol-function 'agent-shell-viewport--update-header)
-             (lambda (&rest _)))
-            (agent-shell-file-completion-enabled nil))
-    (with-temp-buffer
-      (agent-shell-viewport-edit-mode)
-      (should (rassq 'agent-shell--dnd-handle-file-url dnd-protocol-alist)))
-    (with-temp-buffer
-      (agent-shell-viewport-view-mode)
-      (should (rassq 'agent-shell--dnd-handle-file-url dnd-protocol-alist)))))
-
 (ert-deftest agent-shell--yank-media-image-inserts-file-context-test ()
   "A yanked image is saved byte for byte and inserted as file context."
   (let ((screenshots-dir (make-temp-file "agent-shell-yank-media" t))
@@ -301,20 +289,6 @@ The handler goes ahead of Emacs's own, the host form still reaches
   (should (equal (agent-shell--yank-media-image-extension 'image/png) "png"))
   (should (equal (agent-shell--yank-media-image-extension 'image/jpeg) "jpeg"))
   (should (equal (agent-shell--yank-media-image-extension 'image/svg+xml) "svg")))
-
-(ert-deftest agent-shell-viewport-modes-register-yank-media-test ()
-  "Both viewport buffers accept images from `yank-media'."
-  (cl-letf (((symbol-function 'agent-shell-viewport--update-header)
-             (lambda (&rest _)))
-            (agent-shell-file-completion-enabled nil))
-    (with-temp-buffer
-      (agent-shell-viewport-edit-mode)
-      (should (eq (map-elt yank-media--registered-handlers "image/.*")
-                  #'agent-shell--yank-media-image)))
-    (with-temp-buffer
-      (agent-shell-viewport-view-mode)
-      (should (eq (map-elt yank-media--registered-handlers "image/.*")
-                  #'agent-shell--yank-media-image)))))
 
 (provide 'agent-shell-dnd-tests)
 ;;; agent-shell-dnd-tests.el ends here

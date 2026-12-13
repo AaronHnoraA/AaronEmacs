@@ -4,7 +4,7 @@
 (require 'map)
 (require 'ring)
 (require 'aaron-ui-etaf)
-(require 'etaf-doc)
+(require 'aaron-ui-etaf-code)
 (require 'tools/agent/acp)
 (require 'agent-shell-list-edit)
 
@@ -201,6 +201,11 @@
         (etaf-set-value (+agent-gpu-chat-entry-body entry) body)
       (setf (+agent-gpu-chat-plan chat) (+agent-gpu-chat--append chat "Plan" body)))))
 
+(defun +agent-gpu-chat--header-indicator (indicator)
+  "Return INDICATOR's label and tooltip, including changes to either."
+  (when (and (stringp indicator) (not (string-empty-p indicator)))
+    (cons (substring-no-properties indicator) (get-text-property 0 'help-echo indicator))))
+
 (defun +agent-gpu-chat--refresh-chrome (buffer)
   "Publish BUFFER's provider, model and queue status when they change."
   (when-let* (((buffer-live-p buffer))
@@ -218,6 +223,11 @@
                     :model (agent-shell-get-model-name agent-shell--state)
                     :mode (agent-shell-get-mode-name agent-shell--state)
                     :effort (agent-shell-get-thought-level-name agent-shell--state)
+                    :session-id (and agent-shell-show-session-id
+                                     (map-nested-elt agent-shell--state '(:session :id)))
+                    :context-usage (+agent-gpu-chat--header-indicator
+                                    (agent-shell--context-usage-indicator))
+                    :cost (+agent-gpu-chat--header-indicator (agent-shell--cost-indicator))
                     :startup (mapcar #'cdr (reverse +agent-chat--startup-log))
                     :session (or (map-nested-elt agent-shell--state '(:session :title))
                                  +agent-acp-session-name)
@@ -643,6 +653,56 @@
              ("C-c C-s" . agent-shell-set-session-config-option)
              ("C-c C-t" . agent-shell-set-session-thought-level)))))
 
+(defvar +agent-gpu-chat--completion-window nil
+  "Origin window while native completion runs inside the ETAF editor.")
+
+(defun +agent-gpu-chat--completion-keeps-editor-a (original &optional window)
+  "Keep the editor when its own completion temporarily selects a minibuffer."
+  (let* ((origin +agent-gpu-chat--completion-window)
+         (selected (if (window-live-p window)
+                       (frame-selected-window (window-frame window))
+                     (selected-window))))
+    (unless (and (window-live-p origin)
+                 (eq (window-buffer origin) (current-buffer))
+                 (eq selected (active-minibuffer-window))
+                 (eq origin (minibuffer-selected-window)))
+      (funcall original window))))
+
+(advice-add 'etaf-ui--text-input-blur :around #'+agent-gpu-chat--completion-keeps-editor-a)
+
+(defun +agent-gpu-chat--complete-input (&optional automatically)
+  "Complete in the native editor, respecting trigger switches if AUTOMATICALLY."
+  (interactive)
+  (when-let* ((origin (selected-window))
+              (backend (buffer-local-value '+agent-view-session-buffer (window-buffer origin)))
+              ((buffer-live-p backend))
+              ((or (not automatically)
+                   (buffer-local-value 'agent-shell-completion-mode backend))))
+    (let ((+agent-gpu-chat--completion-window origin)
+          (agent-shell-completion--shell-buffer backend)
+          (agent-shell-file-completion-enabled
+           (buffer-local-value 'agent-shell-file-completion-enabled backend))
+          (agent-shell-command-completion-enabled
+           (buffer-local-value 'agent-shell-command-completion-enabled backend)))
+      (unwind-protect
+          (condition-case nil
+              (if automatically
+                  (agent-shell--trigger-completion-at-point)
+                (completion-at-point))
+            (quit nil))
+        (when (buffer-live-p backend)
+          (with-current-buffer backend (agent-shell--clear-project-files-cache)))))))
+
+(defun +agent-gpu-chat--insert-completion-trigger (count)
+  "Insert a trigger COUNT times and offer Agent Shell completion."
+  (interactive "p")
+  (self-insert-command count)
+  (+agent-gpu-chat--complete-input t))
+
+(put '+agent-gpu-chat--insert-completion-trigger 'delete-selection t)
+(etaf-input-edit-command-add '+agent-gpu-chat--insert-completion-trigger)
+(etaf-input-edit-command-add '+agent-gpu-chat--complete-input)
+
 (defun +agent-gpu-chat--composer-keys (chat)
   "Keep Agent Shell's newline, send, queue and completion chords in CHAT."
   (let ((send (lambda () (+agent-gpu-chat--submit chat)))
@@ -653,6 +713,10 @@
            (list "S-<return>" #'agent-shell-list-edit-newline)
            (list "C-v" #'+agent-gpu-chat--paste)
            (list "C-y" #'+agent-gpu-chat--yank)
+           (list "@" #'+agent-gpu-chat--insert-completion-trigger)
+           (list "/" #'+agent-gpu-chat--insert-completion-trigger)
+           (list "M-TAB" #'+agent-gpu-chat--complete-input)
+           (list "<M-tab>" #'+agent-gpu-chat--complete-input)
            (list "M-p" (lambda () (+agent-gpu-chat--prompt-history chat 1)))
            (list "M-n" (lambda () (+agent-gpu-chat--prompt-history chat -1)))
            (list "M-r" (lambda () (+agent-gpu-chat--pick-prompt chat)))
@@ -834,11 +898,13 @@
     text))
 
 (defun +agent-gpu-chat--image-file (chat url)
-  "Resolve URL in CHAT's workspace when the user opens an image."
-  (with-current-buffer (+agent-gpu-chat-backend chat)
-    (agent-shell-markdown--resolve-image-url
-     url :allow-bare-relative t
-     :image-cache-directory (agent-shell--dot-subdir "images"))))
+  "Resolve URL in CHAT's workspace for an inline preview, when allowed."
+  (let ((network-image (string-match-p "\\`https?://" url)))
+    (when (or (not network-image) +agent-shell-fetch-remote-images)
+      (with-current-buffer (+agent-gpu-chat-backend chat)
+        (agent-shell-markdown--resolve-image-url
+         url :allow-bare-relative t
+         :image-cache-directory (and network-image (agent-shell--dot-subdir "images")))))))
 
 (etaf-define-component +agent-gpu-chat-image (&key chat url label)
   "Load conversation images on demand and retain their source link."
@@ -956,6 +1022,7 @@
                                    :background (aaron-ui-color 'bg-base)
                                    :features (plist-get body :features)
                                    :heading-underline nil
+                                   :render-code-block #'aaron-ui-etaf-render-code-block
                                    :render-media (lambda (kind node _env)
                                                    (+agent-gpu-chat--media chat kind node))
                                    :code-link #'+agent-gpu-chat--source-reference
@@ -1224,6 +1291,9 @@
          (model (plist-get chrome :model))
          (effort (plist-get chrome :effort))
          (mode (plist-get chrome :mode))
+         (session-id (plist-get chrome :session-id))
+         (context-usage (plist-get chrome :context-usage))
+         (cost (plist-get chrome :cost))
          (location (string-join (delq nil (list (plist-get chrome :workspace)
                                                (plist-get chrome :target))) " @ "))
          (hint (car (split-string (or (plist-get chrome :hint) "") "\n" t)))
@@ -1239,7 +1309,8 @@
             :bgcolor (aaron-ui-color 'bg-code) :flex-shrink 0
          (+agent-gpu-chat-header-item :ref 'session-agent :color 'fg-strong
                                       :label (truncate-string-to-width agent (if full-header 14 8) nil nil "…")
-                                      :help (or (plist-get chrome :session) "Switch session")
+                                      :help (concat (or (plist-get chrome :session) "Switch session")
+                                                    (when session-id (concat "\nSession ID " session-id)))
                                       :action (lambda () (+agent-gpu-chat--switch chat)))
          (+agent-gpu-chat-header-item :if (and model (>= columns 26)) :ref 'session-model :color 'accent-blue
                                       :label (concat " ➤ " (truncate-string-to-width model (cond (full-header 15) (show-mode 12) (t 7)) nil nil "…"))
@@ -1261,6 +1332,17 @@
                                       (cond (full-header 18) (show-mode 12)
                                             (t (max 3 (min 12 (- columns 26)))))
                                       nil nil "…")))))
+         (+agent-gpu-chat-header-item
+          :if (and session-id (>= columns 112)) :ref 'session-id :color 'fg-muted
+          :label (concat "  ID " (truncate-string-to-width session-id 12 nil nil "…"))
+          :help (and session-id (concat "Copy session ID " session-id))
+          :action (lambda () (+agent-gpu-chat--backend-command chat #'agent-shell-copy-session-id)))
+         (box :if (and context-usage (>= columns 160))
+              :ref 'session-context-usage :help-echo (cdr context-usage) :padding '((lh 0) (ch 1))
+           (text :color (aaron-ui-color 'fg-muted) (expr (car context-usage))))
+         (box :if (and cost (>= columns 160))
+              :ref 'session-cost :help-echo (cdr cost) :padding '((lh 0) (ch 1))
+           (text :color (aaron-ui-color 'fg-muted) (expr (car cost))))
          (box :if (and status (not (equal status "Ready"))) :help-echo status
            (text :color (aaron-ui-color (if (member status '("Error" "Disconnected" "Client exited"))
                                             'role-critical 'accent-yellow))
@@ -1406,6 +1488,8 @@
                                 (cons '+agent-gpu-chat--menu-keys emulation-mode-map-alists))
                     (agent-shell--enable-dnd)
                     (+agent-gpu-chat-mode 1)
+                    (when (fboundp '+agent-shell-treemacs-source-h)
+                      (+agent-shell-treemacs-source-h))
                     (yank-media-handler "image/.*" #'agent-shell--yank-media-image)
                     (add-hook 'kill-buffer-hook
                               (lambda () (+agent-gpu-chat--release-view chat view)) nil t)

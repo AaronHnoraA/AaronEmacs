@@ -174,6 +174,58 @@
                             (equal (plist-get (cdr host) :help-echo) "https://example.org/13"))
                           (etaf-runtime-host-props-entries runtime)))))))
 
+(ert-deftest aaron-ui-etaf-code-pages-bound-layout-and-retain-source ()
+  (require 'aaron-ui-etaf-code)
+  (let* ((source (concat (mapconcat (lambda (n) (format "(message \"line %d\")\n" n))
+                                     (number-sequence 1 800) "")
+                         (make-string 9000 ?x)))
+         (ranges (aaron-ui-etaf-code--ranges source)))
+    (should (> (length ranges) 2))
+    (should
+     (cl-every (lambda (range)
+                 (let ((slice (substring source (car range) (cdr range))))
+                   (and (<= (length slice) 4096)
+                        (<= (seq-count (lambda (ch) (eq ch ?\n)) slice) 40))))
+               ranges))
+    (should (equal source
+                   (mapconcat (lambda (range) (substring source (car range) (cdr range)))
+                              ranges "")))))
+
+(ert-deftest +agent-gpu-chat-pages-large-fences-and-copies-complete-code ()
+  (require 'tools/agent/gpu-chat)
+  (save-window-excursion
+    (with-temp-buffer
+      (let* ((view (current-buffer))
+             (source (mapconcat (lambda (n) (format "(message \"row %03d\")" n))
+                                (number-sequence 1 85) "\n"))
+             (document (etaf-doc-markdown-parse
+                        (concat "```elisp\n" source "\n```\n")))
+             (entry (make-+agent-gpu-chat-entry :id 'agent-flow-large-fence
+                                               :kind 'message :body (etaf-ref document)))
+             (chat (make-+agent-gpu-chat :backend view :entries (etaf-ref (list entry))))
+             copied)
+        (switch-to-buffer view)
+        (etaf-mount view (etaf-view (+agent-gpu-chat-transcript :chat chat :columns 80))
+                    '(:renderer text))
+        (let ((runtime (etaf-runtime-for-buffer view)))
+          (should (string-search "row 001" (buffer-string)))
+          (should-not (string-search "row 041" (buffer-string)))
+          (agent-flow-e2e--etaf-button runtime "Next code page")
+          (should (string-search "row 041" (buffer-string)))
+          (cl-letf (((symbol-function 'kill-new) (lambda (text &rest _) (setq copied text))))
+            (agent-flow-e2e--etaf-button runtime "Copy code"))
+          (should (equal copied source)))))))
+
+(ert-deftest +agent-gpu-chat-retired-viewport-only-keeps-command-compatibility ()
+  (require 'tools/agent/gpu-chat)
+  (should (commandp 'agent-shell-viewport-view-last))
+  (should (commandp 'agent-shell-viewport-compose-send))
+  (should (commandp 'agent-shell-viewport-next-page))
+  (should-not (fboundp 'agent-shell-viewport--initialize))
+  (should-not (fboundp 'agent-shell-viewport--update-header))
+  (should-not (fboundp 'agent-shell-viewport--render))
+  (should-not (fboundp 'agent-shell--render-header-model)))
+
 (ert-deftest +agent-gpu-chat-upstream-entry-points-share-one-view-and-draft ()
   (require 'tools/agent/gpu-chat)
   (save-window-excursion
@@ -306,10 +358,13 @@
                    (and (not (eq shown backend))
                         (eq (+agent-view-session shown) backend)
                         (etaf-runtime-for-buffer shown)))))
-              (let ((legacy (agent-shell-viewport--buffer :shell-buffer backend)))
+              (let ((legacy (generate-new-buffer (concat (buffer-name backend)
+                                                         agent-shell-viewport--suffix))))
                 (unwind-protect
                     (progn
-                      (with-current-buffer legacy (insert "draft from legacy viewport"))
+                      (with-current-buffer legacy
+                        (setq-local major-mode 'agent-shell-viewport-edit-mode)
+                        (insert "draft from legacy viewport"))
                       (set-window-buffer source-window legacy)
                       (with-selected-window source-window
                         ;; A synchronous command can run before the redisplay hook.
@@ -477,7 +532,12 @@
                   (agent-flow-e2e--etaf-button runtime "Older")
                   (etaf-runtime-flush runtime)
                   (should (< (plist-get (etaf-value history) :start) last-start))
-                  (should (= (plist-get (etaf-value history) :end) last-start)))
+                  (should (= (plist-get (etaf-value history) :end) last-start))
+                  (let ((earlier (plist-get (etaf-value history) :start)))
+                    (agent-shell-viewport-next-page :n 1)
+                    (should (= (plist-get (etaf-value history) :start) last-start))
+                    (agent-shell-viewport-previous-page)
+                    (should (= (plist-get (etaf-value history) :start) earlier))))
                 (agent-flow-e2e--etaf-button runtime "Back to chat")
                 (etaf-runtime-flush runtime)
                 (should-not (etaf-value history)))

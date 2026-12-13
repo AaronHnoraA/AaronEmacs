@@ -3282,10 +3282,56 @@ workspace is meant to replace."
   "Open the Agent Shell input in its ETAF view."
   (agent-shell--display-viewport-when-ready :shell-buffer (agent-shell--shell-buffer) :edit t))
 
-(defun +agent-acp--viewport-read-latest ()
-  "Show the existing conversation's latest history page in ETAF."
-  (+agent-acp-show-buffer (agent-shell--shell-buffer))
-  (+agent-gpu-chat-read-latest))
+(defun +agent-acp--viewport-action (action &rest arguments)
+  "Dispatch an existing Agent Shell viewport ACTION to the shared conversation."
+  (let ((backend (or (+agent-view--legacy-shell (current-buffer))
+                     (+agent-acp-command-buffer))))
+    (unless (eq +agent-view-session-buffer backend)
+      (+agent-acp-show-buffer backend))
+    (with-current-buffer (window-buffer)
+      (let ((chat (buffer-local-value '+agent-gpu-chat--session backend))
+            (history +agent-gpu-chat--history))
+        (pcase action
+          ('latest (+agent-gpu-chat-read-latest))
+          ('toggle-reading (+agent-gpu-chat-reading-toggle))
+          ('quote (+agent-gpu-chat--quote chat (car arguments)))
+          ('reply (+agent-gpu-chat--quick-reply chat (car arguments)))
+          ('item (+agent-gpu-chat--move-item chat (car arguments)))
+          ('prompt-history
+           (+agent-gpu-chat-focus 'composer)
+           (+agent-gpu-chat--prompt-history chat (car arguments)))
+          ('search-prompts
+           (+agent-gpu-chat-focus 'composer)
+           (+agent-gpu-chat--pick-prompt chat))
+          ('actions (call-interactively #'+agent-session-menu))
+          ('send
+           (when (string-blank-p (etaf-value (+agent-gpu-chat-draft chat)))
+             (user-error "Nothing to send"))
+           (+agent-gpu-chat--submit chat (car arguments))
+           (when (cadr arguments) (+agent-acp-hide backend)))
+          ('cancel
+           (let ((draft (etaf-value (+agent-gpu-chat-draft chat))))
+             (when (or (string-blank-p draft) (y-or-n-p "Discard composed prompt? "))
+               (etaf-text-input-end 'blur)
+               (+agent-gpu-chat--set-draft chat "")
+               (if agent-shell-viewport-dismiss-on-send
+                   (+agent-acp-hide backend)
+                 (+agent-gpu-chat-read-latest)))))
+          ('page
+           (let ((count (car arguments)))
+             (unless (zerop count)
+               (unless (etaf-value history) (+agent-gpu-chat-read-latest))
+               (let* ((direction (if (< count 0) 'earlier 'later))
+                      (available (if (< count 0) :earlier :later)))
+                 (cl-loop repeat (abs count)
+                          while (etaf-value history)
+                          do (cond
+                              ((plist-get (etaf-value history) available)
+                               (+agent-gpu-chat--page-direction chat history direction))
+                              ((eq direction 'later) (+agent-gpu-chat-focus 'composer))
+                              (t (cl-return)))))
+               (when (and (cadr arguments) (etaf-value history))
+                 (+agent-gpu-chat--scroll 'start))))))))))
 
 (defun +agent-acp--shell-toggle ()
   "Toggle the existing Agent Shell conversation in the current frame."
@@ -3299,17 +3345,6 @@ workspace is meant to replace."
         (+agent-acp-hide buffer)
       (+agent-acp-show-buffer buffer))))
 
-(defun +agent-acp--shell-switch-a (original)
-  "Keep the upstream session selector and use the shared display controller."
-  (let ((agent-shell-prefer-viewport-interaction nil))
-    (funcall original)))
-
-(defun +agent-acp--shell-other ()
-  "Switch between the composer and conversation history in the ETAF view."
-  (let ((buffer (or (+agent-view--legacy-shell (current-buffer)) (+agent-acp-command-buffer))))
-    (+agent-acp-show-buffer buffer)
-    (+agent-gpu-chat-reading-toggle)))
-
 (advice-add 'agent-shell-viewport--shell-buffer :around #'+agent-acp--presentation-shell-a)
 (advice-add 'agent-shell--current-shell :around #'+agent-acp--current-shell-a)
 (advice-add 'agent-shell-restart :around #'+agent-acp--restart-from-presentation-a)
@@ -3318,6 +3353,7 @@ workspace is meant to replace."
     agent-shell-interrupt agent-shell-toggle-logging agent-shell-reset-logs
     agent-shell-view-traffic agent-shell-save-traffic agent-shell-view-acp-logs
     agent-shell-insert-shell-command-output agent-shell-open-transcript
+    agent-shell-prompt-queue agent-shell-prompt-queue-resume agent-shell-prompt-queue-remove
     agent-shell-cycle-session-mode agent-shell-set-session-mode agent-shell-set-session-model
     agent-shell-set-session-thought-level agent-shell-set-session-config-option))
 (dolist (command +agent-acp--presentation-commands)
@@ -3328,14 +3364,10 @@ workspace is meant to replace."
                            agent-shell-viewport-refresh agent-shell-prompt-compose agent-shell-other-buffer)))
   (when-let* ((modes (get command 'command-modes)))
     (put command 'command-modes (cl-adjoin '+agent-gpu-chat-mode modes))))
-(advice-add 'agent-shell-viewport--show-buffer :override #'+agent-acp--viewport-show)
+(setq agent-shell-viewport-display-function #'+agent-acp--viewport-show
+      agent-shell-viewport-command-function #'+agent-acp--viewport-action)
 (advice-add 'agent-shell-prompt-compose :override #'+agent-acp--viewport-compose)
-(advice-add 'agent-shell-viewport-view-last :override #'+agent-acp--viewport-read-latest)
-(advice-add 'agent-shell-viewport-compose-peek-last :override #'+agent-acp--viewport-read-latest)
-(advice-add 'agent-shell-viewport-refresh :override #'+agent-acp--viewport-read-latest)
 (advice-add 'agent-shell-toggle :override #'+agent-acp--shell-toggle)
-(advice-add 'agent-shell-switch-buffer :around #'+agent-acp--shell-switch-a)
-(advice-add 'agent-shell-other-buffer :override #'+agent-acp--shell-other)
 (add-hook 'window-buffer-change-functions #'+agent-view--window-buffer-change)
 
 (defun +agent-acp--fence-permission-response (buffer state permission)
