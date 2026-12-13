@@ -908,9 +908,11 @@ backend list 中。
 ## 10. UI 开发：ETAF、ETAF UI 与只读 Board
 
 新的 Emacs 自建交互界面以 ETAF View、ref 和 Runtime 为默认结构，标准按钮、
-输入、状态、列表和浮层先查 ETAF UI 公开组件。Aaron UI 只提供统一的主题色：
-顶层 Component 的 `:setup` 使用 `(aaron-ui-etaf-provide-theme)`。主题桥在
-`lisp/core/aaron-ui/aaron-ui-etaf.el`，`M-x aaron-ui-etaf-preview` 可查看控件。
+输入、状态、列表和浮层先查 ETAF UI 公开组件。顶层 Component 的 `:setup`
+用 `(aaron-ui-etaf-provide-theme)` 继承 Aaron 主题。用 `etaf-mount` 挂载
+一般页面，需要 EGFX 时调用 `aaron-ui-etaf-mount-graphics`，并验证文本降级。
+可编辑内容使用原生 Buffer，Portal 可直接承载既有 Web 和原生视图。
+`M-x aaron-ui-etaf-preview` 可查看控件，`M-x aaron-ui-starter-open` 可运行模板。
 小型上下文 View 可用 `aaron-ui-float-show-view` 放入独立浮窗；普通 buffer
 使用 `aaron-ui-float-show`，两者共用标题栏、隐藏和关闭；GUI 才支持子 frame，
 TTY 应有普通 buffer 或原生命令入口。Dashboard `[config]` 保留官方
@@ -921,7 +923,7 @@ Customize 页面；`[docs]` 用 ETAF 文档浮窗读取本仓库的 Emacs、Noem
 Noema agent-shell → ACP 后端；问题在 minibuffer 输入，回复在回显区显示，
 不打开完整的 agent-shell 窗口。默认 Codex `gpt-6-luna` 模型可在 Config 的
 `+config-ask-model` 项修改。
-详细契约见 [elegant-ui.md](../design/elegant-ui.md)。
+详细契约和可运行模板见 [Aaron UI](../design/elegant-ui.md) 与 [Emacs UI 模板](../../templates/emacs-ui/README.md)。
 
 ### 简单只读 Board (`aaron-ui-board`)
 

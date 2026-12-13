@@ -591,7 +591,8 @@ Without a live selection a new client lists the provider's saved conversations."
               (with-current-buffer buffer
                 (unless (and +agent-manager--model (etaf-runtime-for-buffer buffer))
                   (let ((model (etaf-ref (list :scope 'all :query "" :total 0 :attention 0))))
-                    (etaf-mount buffer (etaf-view (+agent-manager-page :model model :owner buffer)))
+                    (aaron-ui-etaf-mount-graphics
+                     buffer (etaf-view (+agent-manager-page :model model :owner buffer)))
                     (setq-local +agent-manager--model model)
                     (add-hook 'kill-buffer-hook #'+agent-manager--killed-h nil t)))
                 (when (or (not visible) fresh-source)

@@ -65,7 +65,7 @@ Pi 插件和 Emacs 组件执行，`noema-project-graph` pack 只是协议，见[
 ```text
 lisp/init-modules.el  aaron! 声明：全部模块、分类与加载顺序
 lisp/core/            核心，以 Doom 的 doom-lib/doom-emacs/doom-modules 为模板；含 aaron-*.el、
-                      config*.el、general.el 与 aaron-ui/（board 组件库）
+                      config*.el、general.el 与 aaron-ui/（主题、ETAF 适配和浮窗宿主）
 lisp/CATEGORY/NAME/   模块：config.el（provide CATEGORY/NAME/config）与同目录的其他文件
                       （provide CATEGORY/NAME/FILE），按需 init.el、autoload/、doctor.el、README.md
 lisp/remote/          Remote 框架库（remote-*.el，public 命名）与 framework/、gateway/ 两个模块；
@@ -104,6 +104,40 @@ docs/                 两个仓库的全部文档，入口 docs/README.md：guid
 - 运行时资源：timer/进程/overlay 的生命周期规则见 `AGENT.md` “Resource Lifecycle Rules”。
 - 观测：`+performance-*`、`config-health`、Remote Doctor、LSP Doctor、
   `+latex/preview-doctor`。
+
+## Yi 的应用架构
+
+| 层 | 职责 |
+| --- | --- |
+| 应用 | Agent Shell、Agent Flow、研究和项目管理各自定义工作流。 |
+| 应用控制 | Elisp 模型、命令、ACP/MCP、Remote 和异步 I/O 持有状态与执行权限。应用动作可由 Emacs 命令调用。 |
+| 界面框架 | 新的自建交互界面以 ETAF View、Runtime 和 ETAF UI 公开组件为默认入口。Aaron UI 提供主题、浮窗和配置内的集成。 |
+| 展示与集成 | 原生 Buffer 处理编辑、选择、搜索和补全。ETAF Doc 与 SVG 用于排版和静态图形，EGFX 用于需要加速的交互图形，Native Canvas 用于外部像素输出，Portal.el 承载成熟的原生或 Web 应用。 |
+| 宿主 | GNU Emacs 管理 Buffer、Window、Frame、输入与 redisplay。 |
+
+应用模型和命令由所属模块维护。ETAF View 订阅显示所需的状态并把操作交还给命令。
+ETAF 内部的 `etaf-portal` 管理界面定位，独立的 Portal.el 管理 macOS 原生视图。
+浏览器、Ghostty 与 Noema 等现有集成可直接经 Portal 进入 Emacs。
+组件选型、挂载入口和验证见 [Aaron UI 契约](design/elegant-ui.md#渲染后端与公共-api)。
+
+### 演进顺序
+
+1. 用现有 Aaron UI 模板建立公开组件、状态归属、挂载和性能的共同基线。
+2. 在已接入日常入口的 ETAF Agent Shell 上继续验收和补足功能。ACP 复用
+   `acp.el` 及现有 Agent Shell 会话能力，以 Agent Shell 的日常功能为基准，
+   参考 etaf-pi 的 UI 结构。旧视图退役取决于功能与稳定性验收。
+   [Agent Shell 现状与验收](design/agent-management.md#agent-shell-聊天-ui-重写)
+3. Agent 内容的静态展示使用 ETAF Doc/SVG，交互 HTML 在受限的 Portal 环境运行。
+   Agent Flow 由 Elisp 和 ETAF 管理项目与执行状态，节点编辑优先评估已有 Web 组件。
+   事件桥只开放明确列出的操作，限制网络、文件、宿主 API 和凭据访问，涉及高权限的动作由用户授权。
+4. 有真实像素渲染需求时再抽取 Native Canvas 公共组件，验证尺寸、DPI、可见性、
+   坐标、刷新调度和释放，再评估上游贡献。有跨平台 WebView 需求时一并评估 egfx-browser。
+5. 用 macOS Apple Silicon Retina 的功能与性能结果决定迁移。覆盖长会话、分屏、缩放、
+   中文输入、滚动、重开及异常恢复，并记录延迟、主线程停顿、CPU 和内存。
+
+Native Canvas 的跨应用组件、ETAF 与 Portal.el 的生命周期及通信桥仍待评估。
+研究图、无限画布、数学和量子线路优先从已有工具或 SVG 出发。Jupyter、PDF、多媒体
+沿用各自的编辑与展示入口，按具体交互需求选用 EGFX 或 Native Canvas。
 
 ## Emacs ↔ Noema 边界
 

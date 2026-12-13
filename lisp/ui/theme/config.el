@@ -223,11 +223,9 @@ height in pixels."
 (use-package etaf-doc :ensure t :defer t)
 (use-package etaf-posframe :ensure t :defer t)
 (use-package egfx :ensure t :defer t)
-(autoload 'aaron-ui-etaf--default-renderer "aaron-ui-etaf")
-(with-eval-after-load 'etaf
-  (advice-add 'etaf-runtime-mount :around #'aaron-ui-etaf--default-renderer))
 (autoload 'aaron-ui-etaf-preview "aaron-ui-etaf" nil t)
 (autoload 'aaron-ui-starter-open "aaron-ui-starter" nil t)
+(autoload 'aaron-ui-starter-edit-notes "aaron-ui-starter" nil t)
 (autoload 'aaron-ui-starter-renderer "aaron-ui-starter" nil t)
 (autoload 'aaron-ui-document-panel "aaron-ui-docs" nil t)
 (autoload 'aaron-ui-docs-home "aaron-ui-docs" nil t)

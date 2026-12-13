@@ -445,7 +445,7 @@ This GUI-only API does not change the parent frame's window layout."
 (defun aaron-ui-float-show-view (view &rest options)
   "Mount ETAF VIEW and show it through the same Aaron UI host.
 The host owns the generated buffer and unmounts the Runtime on close."
-  (require 'etaf)
+  (require 'aaron-ui-etaf)
   (let* ((buffer (generate-new-buffer " *Aaron UI View*"))
          (parent (aaron-ui-float--parent (selected-frame)))
          (width (aaron-ui-float--dimension (plist-get options :width)
@@ -454,9 +454,9 @@ The host owns the generated buffer and unmounts the Runtime on close."
                                              parent 'height)))
     (condition-case err
         (progn
-          (etaf-mount buffer view
-                      (list :viewport-width (* width (frame-char-width parent))
-                            :viewport-height height))
+          (aaron-ui-etaf-mount-graphics
+           buffer view (list :viewport-width (* width (frame-char-width parent))
+                             :viewport-height height))
           (apply #'aaron-ui-float-show buffer
                  :owned t :width width :height height options))
       (error

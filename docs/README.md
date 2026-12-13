@@ -54,6 +54,8 @@ changed.
 
 ## Core Architecture
 
+Yi 的应用分层、渲染选型与落地顺序见 [架构总览](architecture.md#yi-的应用架构)。新界面从 [Aaron UI 契约](design/elegant-ui.md) 和 [Emacs UI 模板](../templates/emacs-ui/README.md) 开始。
+
 Pi 的会话所有权与工作流程见 [Pi 会话与项目助手](design/pi-sessions.md)，观察项（倒计时、hook、脚本）见 [Pi 的观察项](design/pi-watches.md)。
 
 The [Remote framework](design/remote-framework.md) is the repository's core execution

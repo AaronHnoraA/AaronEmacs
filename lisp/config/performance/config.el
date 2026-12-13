@@ -1242,7 +1242,7 @@ This samples once and does not mutate or display the performance board."
               (let ((view-state (etaf-ref nil))
                     (tab-state (etaf-ref 'overview))
                     (activity-state (etaf-ref nil)))
-                (etaf-mount
+                (aaron-ui-etaf-mount-graphics
                  buffer (aaron-ui-performance-view view-state tab-state
                                                    activity-state buffer))
                 (setq-local +performance--view-state view-state

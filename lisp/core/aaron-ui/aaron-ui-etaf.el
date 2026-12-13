@@ -13,9 +13,10 @@
 (require 'aaron-ui-etaf-inline)
 (require 'url-util)
 
-(declare-function etaf-gpu-available-p "etaf-gpu" (&optional buffer-or-name))
 (declare-function etaf-posframe-show "etaf-posframe" (view &rest options))
 (defvar posframe-mouse-banish-function)
+(defvar aaron-ui-etaf--panel-gpu nil
+  "Whether the current Aaron panel is requesting graphics.")
 
 (defun aaron-ui-etaf--probe-dedicated-window (probe frame window)
   "Let ETAF's temporary font PROBE use FRAME's dedicated WINDOW."
@@ -39,39 +40,40 @@
   (require 'aaron-ui-etaf-scroll))
 
 (defun aaron-ui-etaf--frame (buffer-or-name)
-  "Find the frame for BUFFER-OR-NAME, preferring the selected window."
+  "Find the frame showing BUFFER-OR-NAME, preferring the selected frame."
   (let* ((buffer (get-buffer buffer-or-name))
          (window (and buffer
-                      (if (eq (window-buffer (selected-window)) buffer)
-                          (selected-window)
-                        (get-buffer-window buffer t)))))
+                      (or (get-buffer-window buffer (selected-frame))
+                          (get-buffer-window buffer t)))))
     (if window (window-frame window) (selected-frame))))
 
-(defun aaron-ui-etaf--default-renderer (mount buffer-or-name view &optional options)
-  "Default MOUNT to GPU on graphical frames and respect explicit OPTIONS."
-  (funcall mount buffer-or-name view
-           (if (plist-member options :renderer)
-               options
-             (plist-put (copy-sequence options) :renderer
-                        (if (display-graphic-p (aaron-ui-etaf--frame buffer-or-name))
-                            'auto
-                          'text)))))
+(defun aaron-ui-etaf--graphics-options (buffer-or-name options)
+  "Add the graphical renderer policy to BUFFER-OR-NAME's mount OPTIONS."
+  (if (plist-member options :renderer)
+      options
+    (plist-put (copy-sequence options) :renderer
+               (if (display-graphic-p (aaron-ui-etaf--frame buffer-or-name))
+                   'auto
+                 'text))))
 
 (defun aaron-ui-etaf-mount-graphics (buffer-or-name view &optional options)
-  "Mount VIEW with EGFX in a graphical frame and text in a terminal.
-OPTIONS are forwarded to `etaf-mount'.  A graphical frame with an
-unavailable EGFX renderer signals an error before mounting."
-  (let* ((frame (aaron-ui-etaf--frame buffer-or-name))
-         (renderer
-          (if (display-graphic-p frame)
-              (progn
-                (require 'etaf-gpu)
-                (unless (etaf-gpu-available-p (get-buffer buffer-or-name))
-                  (user-error "EGFX is unavailable for this frame"))
-                'gpu)
-            'text)))
-    (etaf-mount buffer-or-name view
-                (plist-put (copy-sequence options) :renderer renderer))))
+  "Mount VIEW into BUFFER-OR-NAME, preferring EGFX on graphical frames.
+ETAF falls back to its text renderer if EGFX is unavailable.  OPTIONS
+are forwarded to `etaf-mount', including any explicit :renderer choice."
+  (etaf-mount buffer-or-name view
+              (aaron-ui-etaf--graphics-options buffer-or-name options)))
+
+(defun aaron-ui-etaf--default-renderer (mount buffer-or-name view &optional options)
+  "Apply Aaron's renderer policy during an Aaron panel MOUNT."
+  (if aaron-ui-etaf--panel-gpu
+      (let ((aaron-ui-etaf--panel-gpu nil))
+        (funcall mount buffer-or-name view
+                 (aaron-ui-etaf--graphics-options buffer-or-name options)))
+    (funcall mount buffer-or-name view options)))
+
+(with-eval-after-load 'etaf-posframe
+  ;; Posframe 0.3.7 does not expose the Runtime's :renderer mount option.
+  (advice-add 'etaf-runtime-mount :around #'aaron-ui-etaf--default-renderer))
 
 (defvar aaron-ui-etaf--theme-ref nil
   "Shared reactive Theme for Aaron UI ETAF applications.")
@@ -148,8 +150,13 @@ OPTIONS are the public `etaf-posframe-show' options.  Closing the panel
 releases its Runtime, so an application that needs to reopen must own
 its durable state outside the panel."
   (require 'etaf-posframe)
-  (let ((posframe-mouse-banish-function #'ignore))
-    (apply #'etaf-posframe-show view
+  (let ((posframe-mouse-banish-function #'ignore)
+        (aaron-ui-etaf--panel-gpu t))
+    (apply #'etaf-posframe-show
+           (if (functionp view)
+               (lambda ()
+                 (let ((aaron-ui-etaf--panel-gpu nil)) (funcall view)))
+             view)
            (if (plist-member options :theme)
                options
              (plist-put options :theme (aaron-ui-etaf-theme-ref))))))

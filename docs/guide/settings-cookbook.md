@@ -716,7 +716,8 @@ host。请求共用一次 15 秒超时，失败显示可点击的 `[retry]`，�
 
 新的 Emacs 自建交互页优先使用 ETAF View 和 ETAF UI 公开组件；在顶层 Component
 的 `:setup` 中调用 `(aaron-ui-etaf-provide-theme)`，继承 Aaron 主题色，
-并让浮窗边框与顶栏使用同一色板。小型上下文界面通过 `aaron-ui-float-show-view`
+并让浮窗边框与顶栏使用同一色板。普通 View 使用 `etaf-mount`，需要 EGFX
+时调用 `aaron-ui-etaf-mount-graphics`。小型上下文界面通过 `aaron-ui-float-show-view`
 打开，在 GUI 中取得独立浮窗；
 TTY 入口要退回普通 buffer 或原生命令。用
 `M-x aaron-ui-etaf-preview` 查看主题下的控件实例。设计规则和生命周期见

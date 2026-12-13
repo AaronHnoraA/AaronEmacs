@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 ;; Read a repository Markdown document beside the current work without
-;; replacing a window.  Parsing happens once, before ETAF mounts the View.
+;; replacing a window.  Parse file revisions before publication, outside the View.
 
 ;;; Code:
 
@@ -221,6 +221,41 @@ Run ON-SELECT after jumping when the outline is in a drawer."
                     (expr (etaf-doc-markdown-view-block block env))))))
              blocks))))))))
 
+(defun aaron-ui-docs--file-version (file)
+  "Return a version key for the contents of FILE, or nil if unavailable."
+  (let ((attributes (file-attributes file)))
+    (when (stringp (file-attribute-type attributes))
+      (setq attributes (file-attributes (file-truename file))))
+    (when attributes
+      (list file
+            (file-attribute-file-identifier attributes)
+            (file-attribute-size attributes)
+            (file-attribute-modification-time attributes)
+            (file-attribute-status-change-time attributes)
+            etaf-doc-markdown-flavor))))
+
+(defun aaron-ui-docs--load-page (file title actions)
+  "Return a reader page for FILE, TITLE and ACTIONS.
+Share the parsed document with pages for the same file version."
+  (let* ((version (aaron-ui-docs--file-version file))
+         (current (and aaron-ui-docs--entry (etaf-value aaron-ui-docs--entry)))
+         (cached (when version
+                   (if (equal version (plist-get current :version))
+                       current
+                     (cl-find version aaron-ui-docs--history :test #'equal
+                              :key (lambda (page) (plist-get page :version))))))
+         (document (or (plist-get cached :document)
+                       (etaf-doc-markdown-parse
+                        (with-temp-buffer
+                          (insert-file-contents file)
+                          (buffer-string)))))
+         (title (or title (plist-get document :title) (file-name-base file))))
+    (if (and cached (equal title (plist-get cached :title))
+             (equal actions (plist-get cached :actions)))
+        cached
+      (list :version version :file file :title title :actions actions
+            :document document))))
+
 ;;;###autoload
 (defun aaron-ui-document-panel (file &optional title actions)
   "Open local Markdown FILE in a floating ETAF document reader.
@@ -236,30 +271,26 @@ label/function pair.  TTY opens the original file."
       (user-error "Not a readable Markdown document: %s" file))
     (if (not (display-graphic-p))
         (find-file-read-only file)
-      (let* ((document (etaf-doc-markdown-parse
-                        (with-temp-buffer
-                          (insert-file-contents file)
-                          (buffer-string))))
-             (title (or title (plist-get document :title)
-                        (file-name-base file)))
-             (page (list :document document :file file
-                         :title title :actions actions)))
-        (require 'aaron-ui-float)
-        (unless (and aaron-ui-docs--panel
-                     (aaron-ui-float-live-p aaron-ui-docs--panel))
-          (setq aaron-ui-docs--panel nil
-                aaron-ui-docs--entry nil
-                aaron-ui-docs--history nil
-                aaron-ui-docs--history-index -1))
-        (setq aaron-ui-docs--history
-              (append (cl-subseq aaron-ui-docs--history 0
-                                (1+ aaron-ui-docs--history-index))
-                      (list page))
-              aaron-ui-docs--history-index
-              (1- (length aaron-ui-docs--history)))
+      (require 'aaron-ui-float)
+      (unless (and aaron-ui-docs--panel
+                   (aaron-ui-float-live-p aaron-ui-docs--panel))
+        (setq aaron-ui-docs--panel nil
+              aaron-ui-docs--entry nil
+              aaron-ui-docs--history nil
+              aaron-ui-docs--history-index -1))
+      (let ((page (aaron-ui-docs--load-page file title actions)))
+        (unless (and aaron-ui-docs--history
+                     (eq page (nth aaron-ui-docs--history-index aaron-ui-docs--history)))
+          (setq aaron-ui-docs--history
+                (append (cl-subseq aaron-ui-docs--history 0
+                                  (1+ aaron-ui-docs--history-index))
+                        (list page))
+                aaron-ui-docs--history-index
+                (1- (length aaron-ui-docs--history))))
         (if aaron-ui-docs--panel
             (progn
-              (etaf-set-value aaron-ui-docs--entry page)
+              (unless (eq page (etaf-value aaron-ui-docs--entry))
+                (etaf-set-value aaron-ui-docs--entry page))
               (if (and (aaron-ui-float-visible-p aaron-ui-docs--panel)
                        (eq (selected-frame)
                            (aaron-ui-float-panel-frame aaron-ui-docs--panel)))

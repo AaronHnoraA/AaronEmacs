@@ -1,11 +1,11 @@
 # Emacs 与 Noema 文档
 
-这里是这套 Emacs 配置及 Noema 的阅读入口。文档描述仓库当前行为；修改设置仍使用
+这里是这套 Emacs 配置及 Noema 的阅读入口。修改设置使用
 Dashboard 的 `[config]` 或 `M-x config-board`，它们打开同一个原生 Customize 页面。
 
 ## Emacs 配置
 
-- [结构总览](../architecture.md)：加载顺序、模块归属和 Emacs ↔ Noema 边界。
+- [结构总览](../architecture.md)涵盖加载顺序、模块归属和 Emacs ↔ Noema 边界，也记录了 [Yi 的应用分层与实施顺序](../architecture.md#yi-的应用架构)。
 - [快速开始](quick-start.md)：安装、恢复和第一次启动。
 - [日常使用](daily-usage.md)：Dashboard、按键和常用工作流。
 - [设置手册](settings-cookbook.md)：想修改一项设置时该去哪里。
@@ -22,7 +22,7 @@ Dashboard 的 `[config]` 或 `M-x config-board`，它们打开同一个原生 Cu
 ## 配置与维护
 
 - [Config 后端](../design/config-management.md)：注册表、Customize、存储文件与写回。
-- [界面开发规范](../design/elegant-ui.md)：Aaron 主题、ETAF、ETAF UI 和浮窗。
+- 界面开发从挂载、主题和浮窗契约入手，再运行模板对照文本与 EGFX。[Aaron UI 契约](../design/elegant-ui.md) · [Emacs UI 模板](../../templates/emacs-ui/README.md)
 - [文档总索引](../README.md)：全部 Emacs 与 Noema 文档。
 - [维护手册](../ops/maintenance.md)：包锁、健康检查和恢复。
 

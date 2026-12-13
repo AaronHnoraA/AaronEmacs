@@ -56,9 +56,10 @@
     (if runtime
         (etaf-set-value +agent-history--preview-ref snapshot)
       (let ((ref (etaf-ref snapshot)))
-        (etaf-mount (current-buffer) (etaf-view (+agent-history-preview :entry-ref ref))
-                    (list :renderer 'auto :viewport-width (* (frame-char-width) +agent-history--preview-width)
-                          :viewport-height 18))
+        (aaron-ui-etaf-mount-graphics
+         (current-buffer) (etaf-view (+agent-history-preview :entry-ref ref))
+         (list :viewport-width (* (frame-char-width) +agent-history--preview-width)
+               :viewport-height 18))
         (setq-local +agent-history--preview-entry entry
                     +agent-history--preview-ref ref)
         (use-local-map (make-composed-keymap +agent-history--preview-mouse-map (current-local-map)))
@@ -223,8 +224,7 @@
           (setq-local +agent-history--view-row row +agent-history--view-page page)
           (+agent-history--set-view-page 0 cursor +agent-history--view-initial)
           (let ((next +agent-history--view-next))
-            (etaf-mount buffer view (list :renderer (if (display-graphic-p) 'auto 'text)
-                                          :text-selection t))
+            (aaron-ui-etaf-mount-graphics buffer view '(:text-selection t))
             ;; Mount uses ETAF's major mode, which clears the reader locals.
             (setq-local default-directory directory
                         +agent-history--view-row row +agent-history--view-page page

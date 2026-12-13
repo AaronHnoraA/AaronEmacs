@@ -559,6 +559,8 @@ document the workflow in `docs/`.
 
 ## UI Development
 
+Yi's application layers and implementation order are in
+`docs/architecture.md` under “Yi 的应用架构”.
 For new Emacs-owned interactive surfaces, use ETAF Views and Runtime state,
 ETAF UI's public Components, and the Aaron palette through
 `aaron-ui-etaf-provide-theme`. Use `aaron-ui-float-show-view` for small contextual
@@ -570,13 +572,15 @@ Transient remains the command-menu surface. Existing simple
 read-only reports may keep `aaron-ui-board`. The contracts and entry points are
 in `docs/design/elegant-ui.md` and `docs/guide/settings-cookbook.md`.
 
-New graphical applications use ETAF with the EGFX renderer. Use Emacs
-Native Canvas for custom pixel surfaces. Keep native editing and window
-ownership, use ETAF Doc's public Markdown APIs, and keep updates
-event-driven with bounded viewports. Terminal views may use ETAF's text
-renderer. Start new applications from `templates/emacs-ui/`. Verify the
-active renderer, macOS Retina, multiple windows, CJK input, and long
-sessions before replacing an existing interface.
+Mount ordinary ETAF Views with `etaf-mount`. Request EGFX where the
+application benefits from GPU drawing via `aaron-ui-etaf-mount-graphics`.
+Use ETAF Doc or SVG for static content, the Emacs Native Canvas for external
+pixel output, and Portal.el for existing Web and native views. Keep domain
+state, commands, and async I/O in the owning module. Use real buffers for
+editing and keep updates event-driven with bounded viewports.
+Start new applications from `templates/emacs-ui/`. Verify the active renderer,
+macOS Retina, multiple windows, CJK input, and long sessions before replacing
+an existing interface.
 
 ## Performance Diagnostics
 

@@ -370,7 +370,8 @@ interrupting its work is a separate, explicit decision."
     (with-current-buffer buffer
       (unless (and +agent-queue--model (etaf-runtime-for-buffer buffer))
         (let ((model (etaf-ref (list :items nil))))
-          (etaf-mount buffer (etaf-view (+agent-queue-page :model model :owner buffer)))
+          (aaron-ui-etaf-mount-graphics
+           buffer (etaf-view (+agent-queue-page :model model :owner buffer)))
           (setq-local +agent-queue--model model)))
       (setq-local +agent-queue--session session
                   +agent-queue--selected 0

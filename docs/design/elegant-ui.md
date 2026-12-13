@@ -2,7 +2,7 @@
 
 ## 范围
 
-本文定义 Emacs 内自建界面的默认构建方式、主题来源和浮窗边界。原生
+本文定义 Yi 在 Emacs 内自建界面的默认构建方式、主题来源和浮窗边界。原生
 Customize 仍负责编辑 `config` 设置，Transient 仍负责命令菜单；Noema 的
 CSS 与编辑器组件由 Noema 自己维护。
 
@@ -20,6 +20,8 @@ Noema 继续由自己的 `pages/style.css` 独占现有配色和 Markdown 宽度
 
 新的 Emacs 自建交互界面默认用 ETAF 的 View、ref 和 Runtime 布局与更新，
 用 ETAF UI 的公开 Component 构建按钮、输入、列表、状态和浮层。
+应用状态、命令、异步 I/O 和协议由应用模块持有。View 订阅展示所需状态，
+通过应用操作修改状态。代码、草稿与可编辑文档由真实 Buffer 持有。
 `aaron-ui-etaf` 把 Aaron UI 语义色映射到 ETAF Theme；业务界面不直接依赖
 ETAF UI 的内部 `lisp/` 文件或私有函数。现有简单只读报告可继续使用
 `aaron-ui-board`，原生 Customize、Transient 和专用原生视图保持各自入口。
@@ -40,19 +42,24 @@ TTY 入口退回普通 buffer。隐藏保留页签与筛选状态，并停止页
 
 | 用途 | 默认 API |
 | --- | --- |
-| 图形应用、列表、按钮、布局 | `etaf-view`、ETAF UI 和 `aaron-ui-etaf-mount-graphics`。Ebox 与 ECSS 承载布局和样式，EGFX 绘制图形 View。 |
+| 自建列表、按钮、布局 | `etaf-view`、ETAF UI 与 `etaf-mount`。Ebox 与 ECSS 承载布局和样式，普通挂载使用上游默认的文本后端。 |
 | 状态与主题 | `etaf-ref`、`etaf-set-value`、`aaron-ui-etaf-provide-theme`。应用持有业务状态，ETAF 接收渲染需要的状态。 |
 | 浮窗 | 新 View 用 `aaron-ui-etaf-show-panel`。复用现有 Buffer、会话或并排预览时用 `aaron-ui-float-show`。 |
 | 编辑与窗口 | 原生 Buffer、Window、Keymap 和 Minibuffer，保留输入法、选择、撤销、搜索与项目上下文。 |
-| Markdown | `etaf-doc-markdown-parse`、`etaf-doc-markdown-view-block`。应用控制解析时机、缓存和链接动作。 |
-| 自由绘制、动画与动态像素 | `aaron-ui-native-canvas-available-p` 按 frame 检查，`create-image` 的 `canvas` 类型与 `canvas-refresh`。刷新时传入实际挂在 buffer 上的 image spec。 |
-| 应用脚手架 | [Emacs UI 基础工程](../../templates/emacs-ui/README.md)。图形窗口检查 EGFX，TTY 使用同一 View 的文本后端。 |
+| 文档和静态图形 | `etaf-doc-markdown-parse`、`etaf-doc-markdown-view-block`、SVG。应用控制解析时机、缓存和链接动作。 |
+| 交互矢量图、动画与图形密集的页面 | `aaron-ui-etaf-mount-graphics` 申请 EGFX，在无 GPU 后端时使用 ETAF 文本渲染。ETAF 的 `etaf-canvas` 和 `etaf-chart` 使用 EGFX，图形专属控件由应用提供降级行为。 |
+| 外部像素、视频和实时图像 | `aaron-ui-native-canvas-available-p` 按 frame 检查，`create-image` 的 `canvas` 类型与 `canvas-refresh`。刷新时传入实际挂在 Buffer 上的 image spec。按需复用 `etaf-video` 或已有应用。 |
+| WebView、Ghostty 和既有 Web 组件 | Portal.el 直接承载，窗口归属与关闭遵守 Emacs 的生命周期。见[窗口生命周期](window-lifecycle.md)。 |
+| 应用脚手架 | 同一 View 可用文本与 EGFX 对照，并演示原生编辑和独立像素窗格。[Emacs UI 基础工程](../../templates/emacs-ui/README.md) |
 
-新 UI 按事件更新可见内容，合并突发事件，I/O 走异步。画布按组件或视口
+新 UI 按事件更新可见内容，合并突发事件，I/O 走异步。重复打开未变的界面时
+复用已有 Runtime，避免重新挂载。滚动、尺寸和主题更新复用已有业务数据，
+按可见范围发布。空闲界面不做定时重绘。画布按组件或视口
 控制像素大小。EGFX 用于 ETAF 的图形 View，Native Canvas 像素组件用原生
 Buffer 的图像显示承载，分别管理合成层与像素资源的生命周期。Cocoa 上的
 Canvas 刷新会复制源位图，大面积频繁更新要按
-实际显示尺寸验证。浏览器引擎、Electron、Qt 与 EAF 需要独立的兼容性
+实际显示尺寸验证。接入外部像素时检查分辨率、stride、格式、透明度、
+内存生命周期和线程同步。浏览器引擎、Electron、Qt 与 EAF 需要独立的兼容性
 或测量依据。开发前查看当前官方 API 和示例。替换已有应用前比较功能和
 性能，并验证 macOS Retina、多窗口、中文输入法与长会话。
 [ETAF 官网](https://etaf.top/zh-cn/) · [增量更新与发布](https://etaf.top/zh-cn/incremental-updates-and-publication/) · [GPU 画布](https://etaf.top/zh-cn/gpu-surfaces/) · [ETAF Doc](https://etaf.top/packages/etaf-doc/)
@@ -62,7 +69,9 @@ ETAF 系列通过 ETAF 官方包归档安装，EGFX 通过 Emacs GFX 包归档�
 `etaf-gpu-info` 检查实际激活的后端，并固定输入和 View 对照性能。
 [EGFX 包归档](https://emacs-gfx.github.io/packages/) · [预编译模块](https://etaf.top/native/)
 
-图形 ETAF 挂载默认选用 EGFX，终端挂载使用文本后端。macOS 精确滚动事件
+监控、Agent 管理器、队列和聊天等已采用 Metal 的界面显式选择 EGFX。
+Aaron ETAF 小面板在自身挂载时申请加速。普通 ETAF 包使用上游默认渲染方式。
+macOS 精确滚动事件
 以视口像素位移更新 EGFX 内容层，跨整行时同步 Ebox 的滚动位置。
 `aaron-ui-etaf-trackpad-scroll-speed` 默认 1.0，普通鼠标滚轮使用 ETAF 的刻度。
 
@@ -82,7 +91,7 @@ ETAF 系列通过 ETAF 官方包归档安装，EGFX 通过 Emacs GFX 包归档�
   Config 后端负责，不另建设置界面。
 - **C5** ETAF、ETAF UI、ETAF Doc 和 ETAF Posframe 在启动时只登记包与命令，首次打开相关
   页面或浮窗时才加载实现。
-- **C6** Markdown 文档浮窗在打开时读取并解析本地文档，使用 ETAF Doc 的
+- **C6** Markdown 文档浮窗在打开新版本时读取并解析本地文档，使用 ETAF Doc 的
   Markdown 渲染器、目录和滚动容器。鼠标和键盘都可激活网页链接、本页标题
   与跨文档标题链接。页内导航复用浮窗，保留鼠标位置。
   `config-manual-panel` 展示仓库现有的 Config 设计文档，TTY 打开原文件。
@@ -125,11 +134,20 @@ ETAF 系列通过 ETAF 官方包归档安装，EGFX 通过 Emacs GFX 包归档�
   目录时，左栏占 26 单元，与正文各自滚动；中间用主题细线区分。更窄时正文
   占满阅读区，工具行的「目录」按钮打开可滚动的目录抽屉，选择标题跳转并收起，
   取消时保留正文位置。两种布局的动作区与阅读区左边缘对齐。
+- **C14** 普通 `etaf-mount` 由上游选择默认渲染器。`aaron-ui-etaf-mount-graphics`
+  在图形窗口请求 `auto`，TTY 默认使用 `text`，调用方传入的 `:renderer`
+  优先。Aaron ETAF Posframe 在自己的挂载期间应用同一策略。
+- **C15** 应用模板由 Emacs 命令打开页面和原生编辑 Buffer，编辑内容独立于 View。
+  默认使用文本后端，带前缀再次打开可对照 EGFX；同一 View 交互和草稿仍可使用。
+- **C16** 文档浮窗在本次阅读历史内复用相同文件版本和 Markdown 方言的解析结果。
+  重新打开当前同一页保留 Runtime、位置和导航历史。检测到文件版本变化时重新解析；
+  关闭浮窗释放阅读历史和解析结果。
 
 ## 实现位置
 
 - `lisp/core/aaron-ui/aaron-ui.el`：Aaron 色板与主题选择。
-- `lisp/core/aaron-ui/aaron-ui-etaf.el`：ETAF Theme 适配和开发预览。
+- `lisp/core/aaron-ui/aaron-ui-etaf.el`：ETAF Theme、图形挂载入口和 Posframe 适配。
+- `lisp/core/aaron-ui/aaron-ui-starter.el`：文本与图形挂载、原生文本和 Native Canvas 示例。
 - `lisp/core/aaron-ui/aaron-ui-float.el`：普通 buffer 与 ETAF View 的浮窗承载。
 - `lisp/core/aaron-ui/aaron-ui-docs.el`：通用 Markdown 文档浮窗与个人配置文档入口。
 - `lisp/core/aaron-ui/aaron-ui-activity.el`：后台任务页，使用 ETAF UI 的按钮、状态标签与分区。
@@ -139,12 +157,13 @@ ETAF 系列通过 ETAF 官方包归档安装，EGFX 通过 Emacs GFX 包归档�
 
 ## 已知差距
 
-统一监控页的概览和导航仍有手写基础控件；后续可逐项换用 ETAF UI 组件，但需保留原有焦点与
-键盘动作。
+- **G1** 统一监控页的概览和导航仍有手写基础控件，可逐项换用 ETAF UI 公开组件并验收焦点与键盘动作。
+- **G2** 当前采用各应用自己的像素资源管理，通用 Native Canvas 生命周期待有实际消费者后验证。
+- **G3** ETAF Posframe 的挂载选项尚未公开 `:renderer`。Aaron 面板在适配层传入渲染器，待上游提供接口后迁移。
 
 ## 待定设计
 
-Agent Shell 聊天 UI 的渲染与性能要求见
+Yi 的整体实施顺序见 [架构总览](../architecture.md#yi-的应用架构)。Agent Shell 聊天 UI 的渲染与性能要求见
 [Agent 管理](agent-management.md#agent-shell-聊天-ui-重写)。
 
 ## 语义角色
