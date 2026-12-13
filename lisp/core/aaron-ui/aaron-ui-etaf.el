@@ -53,6 +53,74 @@
 (with-eval-after-load 'etaf-gpu
   (advice-add 'etaf--gpu-sync-base-metrics :after #'aaron-ui-etaf--apply-text-scale))
 
+(defvar aaron-ui-etaf--atlas-lines (make-hash-table :test 'eq :weakness 'key)
+  "Metal paint rows split for the current font metrics and backing scale.")
+
+(defun aaron-ui-etaf--atlas-line (line state limit)
+  "Split the paint runs of LINE to fit LIMIT logical pixels in STATE."
+  (let ((start 0) (length (length line)) split)
+    (while (< start length)
+      (let* ((end (min (next-single-property-change start 'face line length)
+                       (next-single-property-change start 'display line length)))
+             (face (get-text-property start 'face line)))
+        (when (and (not (get-text-property start 'display line))
+                   (> (etaf--gpu-measure-string state (substring-no-properties line start end) face)
+                      limit))
+          (let* ((offset start)
+                 (edges (vconcat
+                         (cons start (mapcar (lambda (glyph) (cl-incf offset (length glyph)))
+                                             (string-glyph-split
+                                              (substring-no-properties line start end))))))
+                 (last (1- (length edges)))
+                 (first 0))
+            (unless split (setq split (copy-sequence line)))
+            (while (< first last)
+              (let ((low (1+ first)) (high last) (from (aref edges first)))
+                (while (< low high)
+                  (let ((mid (/ (+ low high 1) 2)))
+                    (if (<= (etaf--gpu-measure-string
+                             state (substring-no-properties line from (aref edges mid)) face) limit)
+                        (setq low mid)
+                      (setq high (1- mid)))))
+                ;; Distinct face objects give the paint backend a run boundary
+                ;; without changing any resolved attributes or breaking a glyph.
+                (put-text-property from (aref edges low) 'face
+                                   (if (consp face) (copy-sequence face) (list face)) split)
+                (setq first low)))))
+        (setq start end)))
+    (or split line)))
+
+(defun aaron-ui-etaf--paint-atlas-lines (paint state ops para &rest args)
+  "Keep long Metal text runs below the CoreText atlas width cap."
+  (let* ((canvas (etaf--gpu-state-canvas state))
+         (scale (and canvas (egfx-surface-scale (egfx-canvas-surface canvas))))
+         ;; EGFX caps a macOS raster label at 2044 physical pixels, including
+         ;; the glyph overhang and padding. Keep a small physical margin.
+         (limit (and scale (/ 1960.0 (max 1.0 scale))))
+         (lines (plist-get para :lines)))
+    (when (and limit (> (or (plist-get para :w) 0) limit) (vectorp lines))
+      (let ((metrics (list limit (etaf--gpu-state-base-font-size state)
+                           (etaf--gpu-state-base-font-family state)
+                           (etaf--gpu-state-base-cjk-family state)))
+            (paint-lines nil))
+        (dotimes (i (length lines))
+          (let* ((line (aref lines i))
+                 (cached (gethash line aaron-ui-etaf--atlas-lines))
+                 (result (if (equal (car cached) metrics) (cdr cached)
+                           (let ((split (aaron-ui-etaf--atlas-line line state limit)))
+                             (puthash line (cons metrics (unless (eq split line) split))
+                                      aaron-ui-etaf--atlas-lines)
+                             (unless (eq split line) split)))))
+            (when result
+              (unless paint-lines (setq paint-lines (copy-sequence lines)))
+              (aset paint-lines i result))))
+        (when paint-lines (setq para (plist-put (copy-sequence para) :lines paint-lines)))))
+    (apply paint state ops para args)))
+
+(with-eval-after-load 'etaf-gpu
+  (when (eq system-type 'darwin)
+    (advice-add 'etaf--gpu-emit-para :around #'aaron-ui-etaf--paint-atlas-lines)))
+
 (defun aaron-ui-etaf-refresh-text-scale ()
   "Reflow this ETAF view after changing the normal Emacs text scale."
   (when-let* (((boundp 'etaf--gpu-states))

@@ -9,6 +9,71 @@
 (require 'aaron-ui-activity)
 (require 'aaron-ui-performance)
 
+(ert-deftest aaron-ui-etaf-metal-keeps-wide-mixed-text ()
+  "Retina atlas runs fit without losing characters or breaking their row."
+  (skip-unless (and (eq system-type 'darwin) (display-graphic-p)))
+  (require 'etaf-gpu)
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (aaron-ui-etaf-mount-graphics (current-buffer) (etaf-view (text "Font probe")))
+      (let* ((mounted (gethash (current-buffer) etaf--gpu-states))
+             (canvas (etaf--gpu-state-canvas mounted))
+             (state (etaf--gpu-state-make
+                     :canvas canvas
+                     :base-font-size (etaf--gpu-state-base-font-size mounted)
+                     :base-font-family (etaf--gpu-state-base-font-family mounted)))
+             (line (apply #'concat (make-list 26 "宽窗中文 Latin with \u00e9 中文 ")))
+             (limit (/ 1960.0 (egfx-surface-scale (egfx-canvas-surface canvas))))
+             (ops (list nil)))
+        (etaf--gpu-emit-para state ops (list :w 9000 :lines (vector line)) 1 1 20.0 "#ffffff" nil)
+        (let ((runs (seq-filter (lambda (op) (eq (car op) :text)) (nreverse (car ops)))))
+          (should (> (length runs) 1))
+          (should (equal (string-trim-right line)
+                         (string-trim-right
+                          (mapconcat (lambda (op) (plist-get (cddr op) :text)) runs))))
+          (should (cl-every (lambda (op)
+                             (<= (etaf--gpu-measure-string state (plist-get (cddr op) :text) nil)
+                                 limit))
+                           runs)))))))
+
+(ert-deftest aaron-ui-etaf-retained-wheel-keeps-offset-and-follow ()
+  (skip-unless (display-graphic-p))
+  (require 'aaron-ui-etaf-scroll)
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local aaron-ui-etaf-scroll-retained-refs '(transcript))
+      (let* ((body (etaf-ref (make-string 80 ?\n)))
+             (buffer (aaron-ui-etaf-mount-graphics
+                       (current-buffer)
+                       (etaf-view (column :ref 'transcript :height '(lh 10)
+                                          :width 'stretch :overflow 'scroll :scroll-anchor 'end
+                                    (text (expr (etaf-value body)))))))
+             (runtime (etaf-runtime-for-buffer buffer))
+             (state (gethash (current-buffer) etaf--gpu-states))
+             (node (etaf-runtime-host-node runtime 'transcript))
+             (group (etaf--gpu-content-gid (ebox--paint-id node)))
+             (height (etaf--gpu-state-line-height state))
+             (end (etaf-scroll-offset runtime 'transcript))
+             (flushes (etaf--gpu-state-flush-count state)))
+        (should (> end 2))
+        (aaron-ui-etaf-scroll--pan state node (* -1.5 height))
+        (let ((offset (etaf-scroll-offset runtime 'transcript)))
+          (should (= offset (- end 2)))
+          (should (= offset (ebox-geo-scroll (ebox-node-layout node))))
+          (should-not (ebox-node-pinned node))
+          (should (= flushes (etaf--gpu-state-flush-count state)))
+          (should (= (nth 4 (gethash group (etaf--gpu-state-group-cache state)))
+                     (* (- (+ offset 0.5)) height)))
+          (etaf-set-value body (make-string 95 ?\n))
+          (should (= offset (etaf-scroll-offset runtime 'transcript))))
+        (aaron-ui-etaf-scroll--pan state node (* 100 height))
+        (should (ebox-node-pinned node))
+        (let ((offset (etaf-scroll-offset runtime 'transcript)))
+          (etaf-set-value body (make-string 98 ?\n))
+          (should (= (+ offset 3) (etaf-scroll-offset runtime 'transcript))))))))
+
 (ert-deftest aaron-ui-etaf-graphical-mount-respects-renderer-and-other-options ()
   (cl-letf (((symbol-function 'display-graphic-p) (lambda (&optional _frame) t)))
     (cl-letf (((symbol-function 'etaf-mount) (lambda (_buffer _view options) options)))

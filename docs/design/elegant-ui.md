@@ -67,6 +67,7 @@ Canvas 刷新会复制源位图，大面积频繁更新要按
 内存生命周期和线程同步。浏览器引擎、Electron、Qt 与 EAF 需要独立的兼容性
 或测量依据。开发前查看当前官方 API 和示例。替换已有应用前比较功能和
 性能，并验证 macOS Retina、多窗口、中文输入法与长会话。
+在 macOS 的 Metal View 中，超过字形纹理宽度的文字按字形边界分段绘制，沿用原有换行和选区坐标。
 [ETAF 官网](https://etaf.top/zh-cn/) · [增量更新与发布](https://etaf.top/zh-cn/incremental-updates-and-publication/) · [GPU 画布](https://etaf.top/zh-cn/gpu-surfaces/) · [ETAF Doc](https://etaf.top/packages/etaf-doc/)
 
 ETAF 系列通过 ETAF 官方包归档安装，EGFX 通过 Emacs GFX 包归档安装。

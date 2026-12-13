@@ -13,6 +13,7 @@
 (declare-function agent-shell-openai--codex-ascii-art "agent-shell-openai" ())
 (declare-function agent-shell-anthropic--claude-code-ascii-art "agent-shell-anthropic" ())
 (autoload '+agent-last-reply "tools/agent/menu")
+(defvar aaron-ui-etaf-scroll-retained-refs)
 
 (cl-defstruct +agent-gpu-chat
   backend views entries draft status chrome permissions questions
@@ -142,7 +143,7 @@
         (let* ((stream (+agent-gpu-chat-entry-stream entry))
                (parts (nreverse (+agent-gpu-chat-entry-source entry)))
                (text (concat (mapconcat #'identity parts) (etaf-value body))))
-          (etaf-set-value body (etaf-doc-markdown-parse text))
+          (etaf-set-value body (+agent-gpu-chat--parse-markdown text))
           (etaf-set-value stream nil)
           (setf (+agent-gpu-chat-entry-source entry) nil)))
       (when-let* ((status (+agent-gpu-chat-entry-status entry)))
@@ -460,7 +461,7 @@
                               :entry (make-+agent-gpu-chat-entry
                                       :id (gensym "history-")
                                       :kind 'message
-                                      :body (etaf-ref (etaf-doc-markdown-parse markdown)))))))))
+                                      :body (etaf-ref (+agent-gpu-chat--parse-markdown markdown)))))))))
 
 (defun +agent-gpu-chat--transcript-end ()
   "Return the end of the backing transcript, before the editable draft."
@@ -510,7 +511,7 @@
     (cl-labels ((add-prose (from to)
                   (let ((markdown (agent-shell--buffer-markdown-substring from to)))
                     (unless (string-blank-p markdown)
-                      (push (+agent-gpu-chat--new-entry "Agent" (etaf-doc-markdown-parse markdown)
+                      (push (+agent-gpu-chat--new-entry "Agent" (+agent-gpu-chat--parse-markdown markdown)
                                                        'restored nil) entries)))))
       (while (< position end)
         (let* ((state (get-text-property position 'agent-shell-ui-state))
@@ -1099,38 +1100,103 @@
                               :disabled (not url)
                               :on-press (lambda () (+agent-gpu-chat--open-link chat url)))))))
 
-(defun +agent-gpu-chat--markdown-views (chat document blocks)
-  "Render BLOCKS of DOCUMENT using the links and palette of CHAT."
+(defun +agent-gpu-chat--markdown-env (chat features)
+  "Return the Markdown environment for CHAT and parser FEATURES."
   (let* ((cell (plist-get (etaf-display-metrics) :char-width))
          (columns (/ (or (car (etaf-viewport)) (* 94 cell)) cell)))
-    (etaf-doc-markdown-view-blocks
-     blocks (list :palette (aaron-ui-etaf-markdown-palette)
-                  :width (max 8 (- columns 6))
-                  :background (aaron-ui-color 'bg-base)
-                  :features (plist-get document :features)
-                  :heading-underline nil
-                  :render-code-block #'aaron-ui-etaf-render-code-block
-                  :render-media (lambda (kind node _env) (+agent-gpu-chat--media chat kind node))
-                  :code-link #'+agent-gpu-chat--source-reference
-                  :open-link (lambda (url) (+agent-gpu-chat--open-link chat url))))))
+    (list :palette (aaron-ui-etaf-markdown-palette)
+          :width (max 8 (- columns 6))
+          :background (aaron-ui-color 'bg-base)
+          :features features
+          :heading-underline nil
+          :render-code-block #'aaron-ui-etaf-render-code-block
+          :render-media (lambda (kind node _env) (+agent-gpu-chat--media chat kind node))
+          :code-link #'+agent-gpu-chat--source-reference
+          :open-link (lambda (url) (+agent-gpu-chat--open-link chat url)))))
+
+(etaf-define-component +agent-gpu-chat-markdown-block (&key chat block features separate)
+  "Let a stable Markdown BLOCK keep its layout across stream updates."
+  :render
+  (when-let* ((view (etaf-doc-markdown-view-block
+                     block (+agent-gpu-chat--markdown-env chat features))))
+    (etaf-view
+     (fragment
+       (box :if separate :height '(lh 1))
+       (expr view)))))
+
+(defun +agent-gpu-chat--markdown-views (chat document blocks &optional cache)
+  "Render BLOCKS of DOCUMENT, reusing matched Views from stream CACHE."
+  (let ((features (plist-get document :features))
+        separate)
+    (cl-loop for block in blocks for index from 0
+             unless (eq (plist-get block :type) 'comment)
+             collect
+             (let* ((key (or (plist-get block :begin) (format "block-%s" index)))
+                    (props (list :key key :chat chat :block block
+                                 :features features :separate separate))
+                    (previous (and cache (gethash key cache))))
+               (setq separate t)
+               (if (and previous (equal (car previous) props))
+                   (cdr previous)
+                 (let ((view (etaf-node '+agent-gpu-chat-markdown-block props nil)))
+                   (when cache (puthash key (cons props view) cache))
+                   view))))))
+
+(defun +agent-gpu-chat--inline-tex (text start end)
+  "Read a backslash-delimited inline formula at START in TEXT."
+  (when (and (< (+ start 2) end) (eq (aref text (1+ start)) ?\())
+    (when-let* ((close (string-match (rx "\\)") text (+ start 2)))
+                ((and (> close (+ start 2)) (<= (+ close 2) end)))
+                (source (substring text (+ start 2) close))
+                ((not (string-search "\n" source))))
+      (cons (list :type 'math :display nil :text source) (+ close 2)))))
+
+(defun +agent-gpu-chat--display-tex (lines)
+  "Read a backslash-delimited display formula from the start of LINES."
+  (let ((line (car lines)))
+    (cond
+     ((string-match (rx string-start (repeat 0 3 " ") "\\["
+                        (group (* nonl)) "\\]" (* blank) string-end) line)
+      (cons (list :type 'math :display t :text (string-trim (match-string 1 line)))
+            (cdr lines)))
+     ((string-match-p (rx string-start (repeat 0 3 " ") "\\[" (* blank) string-end) line)
+      (let ((rest (cdr lines)) source)
+        (while (and rest (not (string-match-p (rx string-start (* blank) "\\]"
+                                                  (* blank) string-end) (car rest))))
+          (push (pop rest) source))
+        (when rest
+          (cons (list :type 'math :display t :text (string-join (nreverse source) "\n"))
+                (cdr rest))))))))
+
+(defun +agent-gpu-chat--parse-markdown (text)
+  "Parse chat TEXT, including TeX delimiters outside code and links."
+  (if (string-match-p (rx "\\" (any "([")) text)
+      (let ((etaf-doc-markdown-inline-extensions
+             (cons '(math ?\\ +agent-gpu-chat--inline-tex) etaf-doc-markdown-inline-extensions))
+            (etaf-doc-markdown-block-extensions
+             (cons '(math +agent-gpu-chat--display-tex) etaf-doc-markdown-block-extensions)))
+        (etaf-doc-markdown-parse text))
+    (etaf-doc-markdown-parse text)))
 
 (defun +agent-gpu-chat--stream-markdown (text)
   "Parse a bounded Markdown preview of TEXT when it has visible markup."
   (when (and (<= (length text) +agent-gpu-chat--stream-block-size)
-             (string-match-p (rx (or "**" "__" "`" "[" "\n#" "\n-" "\n>" "\n\n")) text)
+             (string-match-p (rx (or "**" "__" "$" "\\(" "`" "[" "\n#" "\n-" "\n>" "\n\n")) text)
              ;; An open fence may continue across published chunks.
              (not (string-match-p (rx line-start (* space) (or "```" "~~~")) text)))
-    (etaf-doc-markdown-parse text)))
+    (+agent-gpu-chat--parse-markdown text)))
 
 (etaf-define-component +agent-gpu-chat-stream-block (&key chat body)
   "Render a live fragment independently of completed messages."
   :bindings ((source (etaf-prop :body))
+             (cache (make-hash-table :test #'equal))
              (preview (etaf-computed
                        (lambda () (+agent-gpu-chat--stream-markdown (etaf-value source))))))
   :render
   (let ((document (etaf-value preview)))
     (if-let* ((blocks (plist-get document :children)))
-        (etaf-view (column :width 'stretch (expr (+agent-gpu-chat--markdown-views chat document blocks))))
+        (etaf-view (column :width 'stretch
+                     (expr (+agent-gpu-chat--markdown-views chat document blocks cache))))
       (etaf-view (text (expr body))))))
 
 (defun +agent-gpu-chat--markdown-page-count (blocks)
@@ -1156,8 +1222,14 @@
 
 (etaf-define-component +agent-gpu-chat-message (&key chat entry selection recent history)
   "A conversation entry with stable identity and an independent body."
+  :bindings ((message (etaf-prop :entry))
+             (document (etaf-computed
+                        (lambda ()
+                          (let ((body (etaf-value (+agent-gpu-chat-entry-body (etaf-value message)))))
+                            (and (consp body) body))))))
   :render
-  (let* ((body (etaf-value (+agent-gpu-chat-entry-body entry)))
+  (let* ((source (+agent-gpu-chat-entry-body entry))
+         (body (etaf-value document))
          (stream (+agent-gpu-chat-entry-stream entry))
          (title (+agent-gpu-chat-entry-title entry))
          (user (equal title "You"))
@@ -1185,10 +1257,11 @@
                        (etaf-value stream))))
        (expr (if blocks
                  (+agent-gpu-chat--markdown-views chat body blocks)
-               (when (stringp body)
+               (unless body
                  (if stream
-                     (etaf-view (+agent-gpu-chat-stream-block :key 'tail :chat chat :body body))
-                   (etaf-view (text (expr body)))))))
+                     (etaf-view (+agent-gpu-chat-stream-block :key 'tail :chat chat
+                                                            :body (etaf-value source)))
+                   (etaf-view (text (expr (etaf-value source))))))))
        (flex :if page :flex-flow '(row wrap) :gap '((lh 0) (ch 1))
          (etaf-button :label "Earlier in reply" :variant 'ghost :disabled (zerop (or page 0))
                       :on-press (lambda () (+agent-gpu-chat--show-markdown-page entry selection (1- page))))
@@ -1735,6 +1808,7 @@
                                 +agent-gpu-chat--window window
                                 +agent-gpu-chat--history history
                                 +agent-input-mode (buffer-local-value '+agent-input-mode backend)
+                                aaron-ui-etaf-scroll-retained-refs '(transcript history-scroll)
                                 +buffer-end-function #'+agent-acp-close
                                 +buffer-hide-function #'+agent-acp-hide
                                 default-directory (buffer-local-value 'default-directory backend)

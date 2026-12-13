@@ -753,13 +753,16 @@ Agent Shell 与现有 ACP 层。外层 ETAF 负责消息、工具状态、导航
   由 `+agent-render-policy` 和 `+agent-render-cache-max-bytes` 控制。
   [Markdown 渲染器](../../site-lisp/agent-shell/agent-shell-markdown.el) · [会话事件与刷新](../../site-lisp/agent-shell/agent-shell.el) · [本地延后发布](../../lisp/tools/agent/render.el)
 - 流式合并发布间隔为 40 ms。界面保留最近四块已发布文本和约 4 Ki 字符的流式尾部。
-  流式文本已有可识别的 Markdown 时，先渲染有界的正文预览，工具输出在展开时生成。
+  流式文本已有可识别的 Markdown 时，先渲染有界的正文预览。已显示且内容相同的 Markdown 块
+  保留同一视图，末尾文字更新只重绘发生变化的块。工具输出在展开时生成。
   收尾用 ETAF Doc 一次解析完整正文，并把正文和回合状态一起发布。跨段落的引用、
   围栏和表格仍按整条消息解析。ETAF 接管回复时，隐藏执行 buffer 保留原始 Markdown
   和 Agent Shell 的片段属性。复制可见文本和导出历史时，按选取范围临时恢复原有样式。
+  正文支持 `\(...\)` 和 `\[...\]` 的公式定界符，仍由 ETAF Doc 显示公式。
   [ETAF Markdown 架构](https://github.com/emacs-taf/etaf-md/blob/d804e772d793044c9fbfabe67532d6b488d2eb4a/docs/architecture.md) · [源码对照](../works/markdown-detail/etaf-md.md)
 - 以窗口可见范围限制布局和发布成本。缩放、主题变化和宽度变化只失效依赖
   这些参数的布局。不同窗口各自保存滚动位置，跟随输出只影响原先跟随的窗口。
+  稳定布局中的精细滚动同步更新命中测试与底部锚点，Metal 只移动正文绘制组。
   超过 24 个 Markdown 块的回复按每页最多 12 块显示，最新回复打开末页，较早回复
   从首页继续翻阅。分页状态随窗格保存，完整回复可通过原命令复制。工具结果在原会话
   中展开，长结果每次展示一页。普通长代码围栏每页最多 40 行、4096 字符，

@@ -19,6 +19,9 @@ Mouse wheel clicks and native Emacs buffers use their own settings."
 (defvar aaron-ui-etaf-scroll--precise nil
   "Non-nil while a wheel event also advances the logical Ebox scroll.")
 
+(defvar-local aaron-ui-etaf-scroll-retained-refs nil
+  "Host refs whose wheel scroll only moves retained graphics and hit geometry.")
+
 (defun aaron-ui-etaf-scroll--paint (state group &optional ty)
   "Move GROUP to its Ebox Y coordinate TY, including the pixel remainder."
   (when-let* ((signature (gethash group (etaf--gpu-state-group-cache state)))
@@ -76,11 +79,36 @@ Mouse wheel clicks and native Emacs buffers use their own settings."
          (node (and view (aaron-ui-etaf-scroll--view-node view))))
     (if (and hit node (or (eq hit node) (ebox-node-ancestor-p node hit)))
         (let* ((translated-y (+ y (aaron-ui-etaf-scroll--view-pixels view)))
-               (translated (funcall hit-test buffer x translated-y)))
+               (height (etaf--gpu-state-line-height state))
+               (translated (if (= (floor y height) (floor translated-y height))
+                               hit
+                             (funcall hit-test buffer x translated-y))))
           (if (and translated (ebox-node-ancestor-p node translated))
               translated
             node))
       hit)))
+
+(defun aaron-ui-etaf-scroll--retained-line (state node group offset)
+  "Advance the clean retained scroller NODE in STATE to line OFFSET."
+  (let ((buffer (etaf--gpu-state-buffer state)))
+    (when-let* ((refs (buffer-local-value 'aaron-ui-etaf-scroll-retained-refs buffer))
+                (runtime (etaf-runtime-for-buffer buffer))
+                ((memq (etaf-runtime-node-host-ref runtime node) refs))
+                (mount (ebox--mount-of node))
+                ((not (or ebox--flushing (ebox-mount-queued mount) (ebox-mount-report mount)
+                          (plist-get (ebox-node-inter node) :scroll))))
+                ((zerop (logand (ebox-node-dirty (ebox-mount-root mount)) 15)))
+                ((gethash group (etaf--gpu-state-group-cache state)))
+                (context (gethash (ebox--paint-id node) (etaf--gpu-state-node-ctx state)))
+                (geo (ebox-node-layout node)))
+      ;; Pure scrolling leaves every child layout intact. Keep hit-testing,
+      ;; follow-at-end and the next ETAF paint in sync with the moved group.
+      (setf (ebox-node-scroll node) offset
+            (ebox-geo-scroll geo) offset
+            (ebox-node-pinned node) (= offset (- (ebox-geo-ch geo) (ebox-geo-vh geo)))
+            (plist-get context :scroll) offset)
+      (ebox--uncache node)
+      t)))
 
 (defun aaron-ui-etaf-scroll--pan (state node pixels)
   "Move NODE by native scroll PIXELS and return the unused delta."
@@ -107,8 +135,9 @@ Mouse wheel clicks and native Emacs buffers use their own settings."
                    aaron-ui-etaf-scroll--views)
         (remhash state aaron-ui-etaf-scroll--views))
       (unless (= before line)
-        (let ((aaron-ui-etaf-scroll--precise t))
-          (ebox-node-set-scroll node line)))
+        (unless (aaron-ui-etaf-scroll--retained-line state node group line)
+          (let ((aaron-ui-etaf-scroll--precise t))
+            (ebox-node-set-scroll node line))))
       (aaron-ui-etaf-scroll--paint-node state node group))
     (- pixels (- position current))))
 
