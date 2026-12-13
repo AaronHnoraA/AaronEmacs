@@ -213,8 +213,11 @@ Portal 终端与 agent-shell 使用同一行 popup 标签，放在 Emacs 的 tab
   `+window-fallback-skips-dashboard-on-quit`、`…-on-kill`。
 - **C4** 关掉唯一可见的 frame 只隐藏 Emacs。测试：
   `c4-closing-the-sole-visible-frame-hides-and-keeps-buffers`。
-- **C5** 关 frame 不结束其中的 buffer，终端 frame 也一样。测试：
-  `+portal-deleting-frame-keeps-terminal-session`。
+- **C5** 关 frame 保留编辑 buffer、终端和执行会话。Aaron 浮窗同步释放自身拥有的
+  展示资源，借用的 buffer 由调用方持有。对应测试为
+  `+portal-deleting-frame-keeps-terminal-session`、
+  `aaron-ui-float-parent-frame-deletion-releases-its-owned-view`。
+  [Aaron UI 生命周期契约](elegant-ui.md#契约)
 - **C6** 同一个动词在所有种类的 buffer 上做同一个状态转移。测试：
   `c6-close-view-is-one-transition-for-every-kind`、
   `c6-close-view-closes-a-spare-window-without-history`。

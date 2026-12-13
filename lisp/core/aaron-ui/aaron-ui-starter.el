@@ -39,8 +39,27 @@
   :parent special-mode-map
   "g" #'aaron-ui-starter-redraw-canvas)
 
+(defun aaron-ui-starter--release-canvas ()
+  "Release this buffer's generated Canvas and evict its cached image."
+  (when aaron-ui-starter--image
+    (let ((inhibit-read-only t)
+          (buffer-undo-list t)
+          start)
+      (save-restriction
+        (widen)
+        (while (setq start (text-property-any (point-min) (point-max)
+                                              'aaron-ui-starter-canvas-content t))
+          (delete-region start (next-single-property-change
+                                start 'aaron-ui-starter-canvas-content nil (point-max))))))
+    (image-flush aaron-ui-starter--image t)
+    (setq aaron-ui-starter--image nil
+          aaron-ui-starter--pixels nil
+          aaron-ui-starter--phase nil)))
+
 (define-derived-mode aaron-ui-starter-canvas-mode special-mode "Native Canvas"
-  "Show a mutable ARGB32 image owned by this buffer.")
+  "Show a mutable ARGB32 image owned by this buffer."
+  (add-hook 'kill-buffer-hook #'aaron-ui-starter--release-canvas nil t)
+  (add-hook 'change-major-mode-hook #'aaron-ui-starter--release-canvas nil t))
 
 (defun aaron-ui-starter-canvas ()
   "Display a native pixel surface beside the ETAF application."
@@ -58,12 +77,16 @@
               (create-image aaron-ui-starter--pixels 'canvas t
                             :data-width aaron-ui-starter--canvas-width
                             :data-height aaron-ui-starter--canvas-height))
-        (let ((inhibit-read-only t))
+        (let ((inhibit-read-only t)
+              (start (point)))
           (insert (propertize "g  Update pixels"
                               'face (aaron-ui-surface-face 'panel))
                   "\n\n")
           (insert (propertize " " 'display aaron-ui-starter--image))
-          (insert "\n"))
+          (insert "\n")
+          (add-text-properties start (point)
+                               '(aaron-ui-starter-canvas-content t
+                                 rear-nonsticky (aaron-ui-starter-canvas-content))))
         (aaron-ui-starter-redraw-canvas)))
     (display-buffer buffer '(display-buffer-pop-up-window))))
 

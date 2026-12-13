@@ -81,7 +81,10 @@
     (let ((parent (aaron-ui-float--panel-parent panel)))
       (when (eq frame (selected-frame))
         (aaron-ui-float--focus-parent panel))
-      (funcall (plist-get etaf-pip-frame-backend :park) frame parent nil))
+      (when (funcall (plist-get etaf-pip-frame-backend :park) frame parent nil)
+        (let ((window (frame-root-window frame)))
+          (set-window-prev-buffers window nil)
+          (set-window-next-buffers window nil))))
     (setf (aaron-ui-float--panel-frame panel) nil)))
 
 (defun aaron-ui-float--show-frame (panel parent width height)
@@ -207,14 +210,18 @@
   (when-let* ((frame (aaron-ui-float-panel-frame panel)))
     (get-buffer-window (aaron-ui-float--panel-buffer panel) frame)))
 
+(defun aaron-ui-float--discard-preview (panel)
+  "Remove PANEL's preview window and return non-nil when it was live."
+  (let ((window (aaron-ui-float--panel-preview-window panel)))
+    (setf (aaron-ui-float--panel-preview-window panel) nil)
+    (when (window-live-p window)
+      (set-window-dedicated-p window nil)
+      (delete-window window)
+      t)))
+
 (defun aaron-ui-float-clear-preview (panel)
   "Remove PANEL's temporary preview window, leaving its buffer alive."
-  (when (aaron-ui-float-live-p panel)
-    (when-let* ((window (aaron-ui-float--panel-preview-window panel))
-                ((window-live-p window)))
-      (set-window-dedicated-p window nil)
-      (delete-window window))
-    (setf (aaron-ui-float--panel-preview-window panel) nil)
+  (when (and (aaron-ui-float-live-p panel) (aaron-ui-float--discard-preview panel))
     (aaron-ui-float--refit panel)))
 
 (defun aaron-ui-float-preview-window (panel)
@@ -251,7 +258,7 @@ is the preview window's dismissal command.  No buffer is owned or copied."
   (let ((panel (or panel aaron-ui-float--current)))
     (when (aaron-ui-float-live-p panel)
       (aaron-ui-float--remember panel)
-      (aaron-ui-float-clear-preview panel)
+      (aaron-ui-float--discard-preview panel)
       (when-let* ((frame (aaron-ui-float-panel-frame panel)))
         (when (eq frame (selected-frame)) (aaron-ui-float--focus-parent panel))
         (make-frame-invisible frame t))
@@ -261,10 +268,30 @@ is the preview window's dismissal command.  No buffer is owned or copied."
                           (error-message-string err)))))
       t)))
 
-(defun aaron-ui-float--buffer-killed ()
-  "Release this buffer's floating host during buffer teardown."
+(defun aaron-ui-float--release-buffer ()
+  "Detach this buffer's floating host before a kill or major mode change."
   (when (aaron-ui-float-live-p aaron-ui-float--current)
     (aaron-ui-float-close aaron-ui-float--current t)))
+
+(defun aaron-ui-float--delete-frame (frame)
+  "Release Aaron surfaces whose child or parent FRAME is being deleted."
+  (dolist (panel (copy-sequence aaron-ui-float--panels))
+    (when (and (aaron-ui-float-live-p panel)
+               (or (eq frame (aaron-ui-float--panel-frame panel))
+                   (eq frame (aaron-ui-float--panel-parent panel))))
+      (let ((child (aaron-ui-float-panel-frame panel))
+            (buffer (aaron-ui-float--panel-buffer panel)))
+        ;; Emacs is tearing down this frame tree.  Do not return its child
+        ;; to the pool or let killing a dedicated buffer delete it recursively.
+        (when child
+          (dolist (window (get-buffer-window-list buffer nil child))
+            (set-window-dedicated-p window nil)))
+        (setf (aaron-ui-float--panel-frame panel) nil
+              (aaron-ui-float--panel-parent panel) nil
+              (aaron-ui-float--panel-preview-window panel) nil)
+        (aaron-ui-float-close panel t)
+        (when (and (aaron-ui-float--panel-owned panel) (buffer-live-p buffer))
+          (kill-buffer buffer))))))
 
 (defun aaron-ui-float-close (&optional panel no-kill)
   "Close PANEL; with NO-KILL leave its buffer alone.
@@ -281,16 +308,21 @@ An owned ETAF View is unmounted.  A caller's buffer is killed only when its
             ;; the panel and its buffer stay together.
             (progn (kill-buffer buffer) (not (buffer-live-p buffer)))
           (aaron-ui-float--remember panel)
-          (aaron-ui-float-clear-preview panel)
+          (aaron-ui-float--discard-preview panel)
           (setq aaron-ui-float--panels (delq panel aaron-ui-float--panels))
           (unless aaron-ui-float--panels
             (remove-hook 'window-size-change-functions
-                         #'aaron-ui-float--window-size-changed))
+                         #'aaron-ui-float--window-size-changed)
+            (remove-hook 'delete-frame-functions #'aaron-ui-float--delete-frame))
           (with-current-buffer buffer
-            (remove-hook 'kill-buffer-hook #'aaron-ui-float--buffer-killed t)
+            (remove-hook 'kill-buffer-hook #'aaron-ui-float--release-buffer t)
+            (remove-hook 'change-major-mode-hook #'aaron-ui-float--release-buffer t)
             (aaron-ui-float-view-mode -1)
-            (setq header-line-format (aaron-ui-float--panel-header-before panel)
-                  aaron-ui-float--current nil))
+            (let ((header (aaron-ui-float--panel-header-before panel)))
+              (if (car header)
+                  (setq-local header-line-format (cdr header))
+                (kill-local-variable 'header-line-format)))
+            (kill-local-variable 'aaron-ui-float--current))
           (when (and (aaron-ui-float--panel-owned panel)
                      (fboundp 'etaf-runtime-for-buffer))
             (when-let* ((runtime (etaf-runtime-for-buffer buffer)))
@@ -396,23 +428,27 @@ This GUI-only API does not change the parent frame's window layout."
     ;; the display frame; keep the buffer, runtime and user state alive.
     (when-let* ((old-frame (aaron-ui-float-panel-frame panel))
                 ((not (eq (frame-parent old-frame) parent))))
-      (aaron-ui-float-clear-preview panel)
+      (aaron-ui-float--discard-preview panel)
       (aaron-ui-float--park-frame panel)
       (setf (aaron-ui-float--panel-position panel) nil
             (aaron-ui-float--panel-size panel) nil))
     (when (and previous (not (eq previous panel)))
-      (aaron-ui-float-close previous))
+      (unless (aaron-ui-float-close previous)
+        (user-error "The existing Aaron panel declined to close")))
     (unless (memq panel aaron-ui-float--panels)
       (with-current-buffer buffer
-        (setf (aaron-ui-float--panel-header-before panel) header-line-format)
+        (setf (aaron-ui-float--panel-header-before panel)
+              (cons (local-variable-p 'header-line-format) header-line-format))
         (setq-local aaron-ui-float--current panel)
         (setq-local header-line-format '(:eval (aaron-ui-float--header)))
         (when (aaron-ui-float--panel-owned panel)
           (aaron-ui-float-view-mode 1))
-        (add-hook 'kill-buffer-hook #'aaron-ui-float--buffer-killed nil t))
+        (add-hook 'kill-buffer-hook #'aaron-ui-float--release-buffer nil t)
+        (add-hook 'change-major-mode-hook #'aaron-ui-float--release-buffer nil t))
       (unless aaron-ui-float--panels
         (add-hook 'window-size-change-functions
-                  #'aaron-ui-float--window-size-changed))
+                  #'aaron-ui-float--window-size-changed)
+        (add-hook 'delete-frame-functions #'aaron-ui-float--delete-frame))
       (push panel aaron-ui-float--panels))
     (when (aaron-ui-float-visible-p panel)
       (aaron-ui-float--remember panel))
@@ -421,47 +457,51 @@ This GUI-only API does not change the parent frame's window layout."
             (aaron-ui-float--panel-size panel) nil
             (aaron-ui-float--panel-width panel) (plist-get options :width)
             (aaron-ui-float--panel-height panel) (plist-get options :height)))
-    (let* ((size (aaron-ui-float--panel-size panel))
-           (width (or (car-safe size)
-                      (aaron-ui-float--dimension
-                       (aaron-ui-float--panel-width panel) parent 'width)))
-           (height (or (cdr-safe size)
-                       (aaron-ui-float--dimension
-                       (aaron-ui-float--panel-height panel) parent 'height))))
-      (condition-case err
-          (progn
-            (when-let* ((position (plist-get options :position))
-                        (frame (aaron-ui-float-panel-frame panel)))
-              (unless (equal (frame-position frame) position)
-                (set-frame-position frame (car position) (cdr position)))
-              (unless (and (= (frame-width frame) width) (= (frame-height frame) height))
-                (set-frame-size frame width height)))
-            (aaron-ui-float--show-frame panel parent width height)
-            panel)
-        (error
-         (aaron-ui-float-close panel t)
-         (signal (car err) (cdr err)))))))
+    (condition-case err
+        (let* ((size (aaron-ui-float--panel-size panel))
+               (width (or (car-safe size)
+                          (aaron-ui-float--dimension
+                           (aaron-ui-float--panel-width panel) parent 'width)))
+               (height (or (cdr-safe size)
+                           (aaron-ui-float--dimension
+                            (aaron-ui-float--panel-height panel) parent 'height))))
+          (when-let* ((position (plist-get options :position))
+                      (frame (aaron-ui-float-panel-frame panel)))
+            (unless (equal (frame-position frame) position)
+              (set-frame-position frame (car position) (cdr position)))
+            (unless (and (= (frame-width frame) width) (= (frame-height frame) height))
+              (set-frame-size frame width height)))
+          (aaron-ui-float--show-frame panel parent width height)
+          panel)
+      ((error quit)
+       (aaron-ui-float-close panel t)
+       (signal (car err) (cdr err))))))
 
 (defun aaron-ui-float-show-view (view &rest options)
   "Mount ETAF VIEW and show it through the same Aaron UI host.
 The host owns the generated buffer and unmounts the Runtime on close."
   (require 'aaron-ui-etaf)
-  (let* ((buffer (generate-new-buffer " *Aaron UI View*"))
-         (parent (aaron-ui-float--parent (selected-frame)))
+  (let* ((parent (aaron-ui-float--parent (selected-frame)))
          (width (aaron-ui-float--dimension (plist-get options :width)
                                             parent 'width))
          (height (aaron-ui-float--dimension (plist-get options :height)
-                                             parent 'height)))
-    (condition-case err
+                                             parent 'height))
+         (buffer (generate-new-buffer " *Aaron UI View*"))
+         panel)
+    (unwind-protect
         (progn
           (aaron-ui-etaf-mount-graphics
            buffer view (list :viewport-width (* width (frame-char-width parent))
                              :viewport-height height))
-          (apply #'aaron-ui-float-show buffer
-                 :owned t :width width :height height options))
-      (error
-       (when (buffer-live-p buffer) (kill-buffer buffer))
-       (signal (car err) (cdr err))))))
+          (setq panel (apply #'aaron-ui-float-show buffer
+                             :owned t :width width :height height options)))
+      (unless panel
+        (when (buffer-live-p buffer)
+          ;; The View was never published.  An application kill query cannot
+          ;; take ownership of this abandoned allocation.
+          (with-current-buffer buffer
+            (let ((kill-buffer-query-functions nil))
+              (kill-buffer buffer))))))))
 
 (provide 'aaron-ui-float)
 ;;; aaron-ui-float.el ends here

@@ -19,15 +19,18 @@
 (defvar aaron-ui-docs--history nil "Documents visited in the current reader.")
 (defvar aaron-ui-docs--history-index -1 "Current index in document history.")
 (defvar aaron-ui-docs--catalog nil "Ordered Markdown pages linked from the docs home.")
+(defconst aaron-ui-docs--history-limit 64
+  "Maximum number of page snapshots kept by the document reader.")
 
 (defconst aaron-ui-docs--panel-title "Emacs · Noema 文档"
   "Title used to identify the document reader in the ETAF host.")
 
-(defun aaron-ui-docs--heading-ref (id)
-  "Return the Host reference for Markdown heading ID."
-  (intern (format "aaron-ui-doc-%s" id)))
+(defun aaron-ui-docs--ref (id refs &optional outline)
+  "Return heading ID's symbol from the document's private REFS table.
+With OUTLINE, return the reference for its outline control."
+  (intern (concat (if outline "aaron-ui-docs-link-" "aaron-ui-doc-") id) refs))
 
-(defun aaron-ui-docs--follow-link (url file actions)
+(defun aaron-ui-docs--follow-link (url file actions refs)
   "Follow Markdown URL relative to FILE, keeping ACTIONS on linked pages."
   (cond
    ((string-match-p "\\`[[:alpha:]][[:alnum:]+.-]*:" url)
@@ -38,28 +41,31 @@
            (heading (and separator
                          (aaron-ui-etaf-decode-link (substring url (1+ separator))))))
       (if (string-empty-p relative)
-          (aaron-ui-docs--scroll-to (etaf-runtime-for-buffer (current-buffer)) heading)
+          (aaron-ui-docs--scroll-to (etaf-runtime-for-buffer (current-buffer)) heading refs)
         (let ((target (expand-file-name relative (file-name-directory file))))
           (if (and (file-readable-p target)
                    (equal (downcase (or (file-name-extension target) "")) "md"))
               (when-let* ((panel (aaron-ui-document-panel target nil actions))
                           (window (aaron-ui-float-content-window panel))
-                          (runtime (etaf-runtime-for-buffer (window-buffer window))))
+                          (runtime (etaf-runtime-for-buffer (window-buffer window)))
+                          (entry aaron-ui-docs--entry)
+                          (page (etaf-value entry)))
                 (etaf-next-tick
                  (lambda ()
-                   (when (etaf-runtime-mounted-p runtime)
-                     (aaron-ui-docs--scroll-to runtime heading)))))
+                   (when (and (etaf-runtime-mounted-p runtime)
+                              (eq page (etaf-value entry)))
+                     (aaron-ui-docs--scroll-to runtime heading (plist-get page :refs))))))
             (let ((parent (frame-parent (selected-frame))))
               (when (frame-live-p parent)
                 (select-frame-set-input-focus parent))
               (find-file target)))))))))
 
-(defun aaron-ui-docs--scroll-to (runtime heading)
-  "Scroll RUNTIME to HEADING, or the start when HEADING is absent."
+(defun aaron-ui-docs--scroll-to (runtime heading refs)
+  "Scroll RUNTIME to HEADING in REFS, or to the start without HEADING."
   (when runtime
     (etaf-runtime-flush runtime)
     (if (and heading (not (string-empty-p heading)))
-        (let ((ref (aaron-ui-docs--heading-ref heading)))
+        (let ((ref (aaron-ui-docs--ref heading refs)))
           (if (etaf-runtime-host-node runtime ref)
               (etaf-scroll-into-view runtime ref 'start)
             (message "文档里没有这个标题：%s" heading)))
@@ -93,9 +99,9 @@
 (defun aaron-ui-docs--close ()
   "Close the floating document reader."
   (interactive)
-  (when (featurep 'aaron-ui-float)
-    (aaron-ui-float-close aaron-ui-docs--panel))
-  (aaron-ui-docs--reset))
+  (if (and aaron-ui-docs--panel (aaron-ui-float-live-p aaron-ui-docs--panel))
+      (aaron-ui-float-close aaron-ui-docs--panel)
+    (aaron-ui-docs--reset)))
 
 (defun aaron-ui-docs--leave-panel (action)
   "Close the current floating document, then run ACTION."
@@ -110,28 +116,27 @@
       (:label (car action))
       (:command (cdr action)))))
 
-(defun aaron-ui-docs--outline-buttons (outline label-width &optional on-select)
-  "Build heading jump buttons for OUTLINE within LABEL-WIDTH columns.
+(defun aaron-ui-docs--outline-buttons (outline label-width refs &optional on-select)
+  "Build OUTLINE buttons using REFS within LABEL-WIDTH columns.
 Run ON-SELECT after jumping when the outline is in a drawer."
   (mapcar
    (lambda (heading)
      (pcase-let ((`(,level ,title ,id . ,_) heading))
-       (let* ((target (aaron-ui-docs--heading-ref id))
-              (label (concat (make-string (min 4 (max 0 (1- level))) ?\s)
-                             title)))
+       (let ((label (concat (make-string (min 4 (max 0 (1- level))) ?\s)
+                            title)))
          (etaf-view
           (etaf-button
-           :ref (intern (format "aaron-ui-docs-link-%s" id))
+           :ref (aaron-ui-docs--ref id refs t)
            :label (truncate-string-to-width label label-width nil nil "…")
            :aria-label title :help-echo title :variant 'ghost
            :on-press
            (lambda ()
              (etaf-scroll-into-view (etaf-runtime-for-buffer (current-buffer))
-                                    target 'start)
+                                    (aaron-ui-docs--ref id refs) 'start)
              (when on-select (funcall on-select))))))))
    outline))
 
-(etaf-define-component aaron-ui-docs-compact-outline (&key outline rows columns)
+(etaf-define-component aaron-ui-docs-compact-outline (&key outline refs rows columns)
   "Open a scrollable outline over the single-column reading view."
   :bindings ((open (etaf-ref nil)))
   :render
@@ -145,16 +150,18 @@ Run ON-SELECT after jumping when the outline is in a drawer."
                    :width (list 'ch drawer-width) :on-close close
         (column :ref 'aaron-ui-docs-outline-items :width 'stretch
                 :height (list 'lh (max 1 (- rows 4))) :overflow 'scroll
-          (expr (aaron-ui-docs--outline-buttons outline (max 4 (- drawer-width 6))
+          (expr (aaron-ui-docs--outline-buttons outline (max 4 (- drawer-width 6)) refs
                                                 close))))))))
 
 (etaf-define-component aaron-ui-docs-page (&key entry)
   "Render the reactive Markdown ENTRY in the floating reader."
+  :bindings ((view-refs (obarray-make)))
   :setup (aaron-ui-etaf-provide-theme)
   :render
   (let* ((_theme (etaf-value (aaron-ui-etaf-theme-ref)))
          (page (etaf-value entry))
          (document (plist-get page :document))
+         (refs (or (plist-get page :refs) view-refs))
          (file (plist-get page :file))
          (title (plist-get page :title))
          (actions (plist-get page :actions))
@@ -171,7 +178,7 @@ Run ON-SELECT after jumping when the outline is in a drawer."
                     :features (plist-get document :features)
                     :line-grid t
                     :open-link (lambda (url)
-                                 (aaron-ui-docs--follow-link url file actions)))))
+                                 (aaron-ui-docs--follow-link url file actions refs)))))
     (etaf-view
      (column :width '(vw 100) :height '(vh 100) :overflow 'hidden
              :cross-align 'center
@@ -182,7 +189,8 @@ Run ON-SELECT after jumping when the outline is in a drawer."
                 :height '(lh 2) :padding '((lh 0) (ch 1))
                 :item-gap '(ch 1)
              (aaron-ui-docs-compact-outline :if compact-outline
-                                            :outline outline :rows rows :columns columns)
+                                            :outline outline :refs refs
+                                            :rows rows :columns columns)
              (expr
               (mapcar
                (lambda (action)
@@ -205,7 +213,7 @@ Run ON-SELECT after jumping when the outline is in a drawer."
                  :border-right (list '(px 1) 'solid (aaron-ui-color 'border-subtle))
                  :padding '((lh 1) (ch 2)) :item-gap '(lh 0)
            (etaf-label :text "目录" :variant 'strong)
-           (expr (aaron-ui-docs--outline-buttons outline 20)))
+           (expr (aaron-ui-docs--outline-buttons outline 20 refs)))
          (column :ref 'aaron-ui-docs-scroll
                  :flex-grow 1 :flex-basis '(px 0) :min-width '(px 0)
                  :height (list 'lh body-height) :overflow 'scroll
@@ -214,8 +222,7 @@ Run ON-SELECT after jumping when the outline is in a drawer."
             (mapcar
              (lambda (block)
                (let ((ref (and (eq (plist-get block :type) 'heading)
-                               (aaron-ui-docs--heading-ref
-                                (plist-get block :id)))))
+                               (aaron-ui-docs--ref (plist-get block :id) refs))))
                  (etaf-view
                   (box :ref ref :width 'stretch
                     (expr (etaf-doc-markdown-view-block block env))))))
@@ -254,7 +261,7 @@ Share the parsed document with pages for the same file version."
              (equal actions (plist-get cached :actions)))
         cached
       (list :version version :file file :title title :actions actions
-            :document document))))
+            :document document :refs (or (plist-get cached :refs) (obarray-make))))))
 
 ;;;###autoload
 (defun aaron-ui-document-panel (file &optional title actions)
@@ -281,12 +288,13 @@ label/function pair.  TTY opens the original file."
       (let ((page (aaron-ui-docs--load-page file title actions)))
         (unless (and aaron-ui-docs--history
                      (eq page (nth aaron-ui-docs--history-index aaron-ui-docs--history)))
-          (setq aaron-ui-docs--history
-                (append (cl-subseq aaron-ui-docs--history 0
-                                  (1+ aaron-ui-docs--history-index))
-                        (list page))
-                aaron-ui-docs--history-index
-                (1- (length aaron-ui-docs--history))))
+          (let* ((history (append (cl-subseq aaron-ui-docs--history 0
+                                            (1+ aaron-ui-docs--history-index))
+                                  (list page)))
+                 (size (length history))
+                 (drop (max 0 (- size aaron-ui-docs--history-limit))))
+            (setq aaron-ui-docs--history (nthcdr drop history)
+                  aaron-ui-docs--history-index (- size drop 1))))
         (if aaron-ui-docs--panel
             (progn
               (unless (eq page (etaf-value aaron-ui-docs--entry))
@@ -296,17 +304,20 @@ label/function pair.  TTY opens the original file."
                            (aaron-ui-float-panel-frame aaron-ui-docs--panel)))
                   aaron-ui-docs--panel
                 (aaron-ui-float-reopen aaron-ui-docs--panel)))
-          (setq aaron-ui-docs--entry (etaf-ref page)
-                aaron-ui-docs--panel
-                (aaron-ui-float-show-view
-                 (etaf-view (aaron-ui-docs-page :entry aaron-ui-docs--entry))
-                 :key 'aaron-ui-document
-                 :title aaron-ui-docs--panel-title
-                 :width '(fraction 0.78) :height '(fraction 0.78)
-                 :on-close (lambda (_panel) (aaron-ui-docs--reset))
-                 :green-left (lambda () (aaron-ui-docs--navigate -1))
-                 :green-right (lambda () (aaron-ui-docs--navigate 1))
-                 :green-help "左键上一页，右键下一页；C-c C-= 改大小")))))))
+          (setq aaron-ui-docs--entry (etaf-ref page))
+          (unwind-protect
+              (setq aaron-ui-docs--panel
+                    (aaron-ui-float-show-view
+                     (etaf-view (aaron-ui-docs-page :entry aaron-ui-docs--entry))
+                     :key 'aaron-ui-document
+                     :title aaron-ui-docs--panel-title
+                     :width '(fraction 0.78) :height '(fraction 0.78)
+                     :on-close (lambda (_panel) (aaron-ui-docs--reset))
+                     :green-left (lambda () (aaron-ui-docs--navigate -1))
+                     :green-right (lambda () (aaron-ui-docs--navigate 1))
+                     :green-help "左键上一页，右键下一页；C-c C-= 改大小"))
+            (unless aaron-ui-docs--panel
+              (aaron-ui-docs--reset))))))))
 
 ;;;###autoload
 (defun config-manual-panel ()

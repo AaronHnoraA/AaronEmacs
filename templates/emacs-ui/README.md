@@ -18,8 +18,8 @@ ETAF View 接收展示和交互所需的状态及操作。需要文本编辑时�
 - 用 `M-x aaron-ui-starter-renderer` 检查实际后端。文本显示 `:backend text`；
   图形验收要求 `:active t` 和 `:backend gpu`，更新后 `:flush-count` 应增加。
 - 点击 **Native Canvas** 打开像素窗格，按 `g` 更新。图像挂在 Buffer 的
-  `display` 属性上，保留同一个 image spec 直到关闭 Buffer。按钮只在支持
-  Native Canvas 的 GUI 中显示。
+  `display` 属性上。关闭 Buffer 或切换主模式会释放像素数据，并从图像缓存逐出
+  同一个 image spec。按钮只在支持 Native Canvas 的 GUI 中显示。
 
 用同一份数据、View 和视口对照文本与 EGFX。用 `make ui-test` 跑批量基线。
 在 macOS GUI 中加载 `test/aaron-ui-etaf-tests.el`，再用 `M-x ert` 运行
