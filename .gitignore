@@ -100,3 +100,6 @@ __pycache__/
 # Noema is its own repository, installed beside this configuration.
 /site-lisp/noema/
 /site-lisp/portal/
+
+# emacs-flutter has its own repository for independent distribution.
+/site-lisp/emacs-flutter/

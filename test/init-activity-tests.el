@@ -3,7 +3,7 @@
 (require 'ert)
 (require 'compile)
 (require 'comp-run)
-(require 'aaron-ui-activity)
+(require 'ui/activity/config)
 (require 'noema/activity/config)
 (require 'tools/agent/activity)
 (require 'tools/agent/acp)
@@ -27,6 +27,7 @@
          (+activity--count 0)
          (+activity--frame-index 0)
          (+activity--last-poll 0)
+         (+activity--last-count 0)
          (+activity--provider-errors (make-hash-table :test #'equal))
          (+activity-poll-functions nil)
          (+agent-activity--agents (make-hash-table :test #'eq))
@@ -94,6 +95,32 @@
         (should-not +activity-board--auto-timer)
         (should-not (memq timer timer-list))))))
 
+(ert-deftest +activity-indicator-pauses-while-all-frames-are-hidden ()
+  (+activity-test-isolated
+    (let ((+activity-indicator-mode t)
+          (visible t)
+          (redraws 0))
+      (cl-letf (((symbol-function 'visible-frame-list)
+                 (lambda () (when visible (list (selected-frame)))))
+                ((symbol-function '+activity-count) (lambda () 1))
+                ((symbol-function 'force-mode-line-update) (lambda (&rest _) (cl-incf redraws))))
+        (+activity--sync-frame-visibility)
+        (let ((timer +activity--timer))
+          (should (timerp timer))
+          (setq visible nil)
+          (+activity--sync-frame-visibility)
+          (should-not +activity--timer)
+          (should-not (memq timer timer-list)))
+        (let ((before redraws))
+          (+activity--tick)
+          (+activity--refresh)
+          (should-not +activity--timer)
+          (should (= before redraws)))
+        (setq visible t)
+        (+activity--sync-frame-visibility)
+        (should (timerp +activity--timer))
+        (should (= +activity--count 1))))))
+
 (ert-deftest +activity-and-monitor-share-one-buffer ()
   "The two entry points select pages in one live monitor buffer."
   (+activity-test-isolated
@@ -104,10 +131,10 @@
             (switch-to-buffer source)
             (+performance/watch)
             (setq board (current-buffer))
-            (should (eq (etaf-value +performance--tab-state) 'overview))
+            (should (eq +performance--tab-state 'overview))
             (+activity/board)
             (should (eq (current-buffer) board))
-            (should (eq (etaf-value +performance--tab-state) 'activity))
+            (should (eq +performance--tab-state 'activity))
             (should (string-match-p "Built-in managers" (buffer-string))))
         (when (buffer-live-p board) (kill-buffer board))
         (kill-buffer source)))))
@@ -133,7 +160,7 @@
             (+activity/board))
           (setq board (car shown))
           (should (eq board (get-buffer +performance-buffer-name)))
-          (should (plist-get (cdr shown) :owned)))
+          (should (plist-get (cdr shown) :kill-on-close)))
       (when (buffer-live-p board) (kill-buffer board))
       (kill-buffer source))))
 
@@ -152,6 +179,7 @@
                   ((symbol-function '+activity-board/refresh)
                    (lambda () (cl-incf refreshed))))
           (+activity-board/toggle-auto-refresh)
+          (setq refreshed 0)
           (let ((timer +activity-board--auto-timer))
             (unwind-protect
                 (progn
@@ -188,9 +216,9 @@
             (+activity/board)
             (setq board (current-buffer))
             (should (equal (buffer-name board) +performance-buffer-name))
-            (should (etaf-runtime-for-buffer board))
-            (should (eq (etaf-value +performance--tab-state) 'activity))
-            (should (eq (key-binding "j") #'etaf-focus-next))
+            (should (derived-mode-p '+performance-watch-mode))
+            (should (eq +performance--tab-state 'activity))
+            (should (eq (key-binding "j") #'aaron-ui-board-next-button))
             (should (string-match-p "Built-in managers" (buffer-string)))
             (setq-local +activity-board--filter "process")
             (call-interactively (key-binding "q"))
@@ -206,9 +234,9 @@
   (+activity-test-isolated
     (let ((+performance-buffer-name " *failed shared monitor*")
           created)
-      (cl-letf (((symbol-function 'etaf-mount)
-                 (lambda (buffer &rest _)
-                   (setq created buffer)
+      (cl-letf (((symbol-function '+activity-board--classic-refresh)
+                 (lambda (&rest _)
+                   (setq created (current-buffer))
                    (error "render failed"))))
         (should-error (+activity/board)))
       (should created)
@@ -226,12 +254,12 @@
             (switch-to-buffer source)
             (+activity/board)
             (setq board (current-buffer))
-            (let ((ref (intern (format "activity-process-%s"
-                                       (process-name process)))))
-              (should (eq (gethash ref +activity-board--entries) process))
-              (etaf-focus nil ref)
+            (let ((position (text-property-any (point-min) (point-max)
+                                               '+activity-process process)))
+              (should position)
+              (goto-char position)
               (should (eq (key-binding "x") #'+activity-board/stop))
-              (should (eq (key-binding "j") #'etaf-focus-next))
+              (should (eq (key-binding "j") #'aaron-ui-board-next-button))
               (+activity-board/describe))
             (setq detail (current-buffer))
             (should (eq detail
@@ -512,6 +540,29 @@
         (should (equal (substring-no-properties (+activity-mode-line-text))
                        " ᕕ( ᴗ )ᕗ"))))))
 
+(ert-deftest +activity-animation-reuses-the-mode-line-frame ()
+  (+activity-test-isolated
+    (let ((+activity--count 2)
+          (+activity--frame-index 0))
+      (let ((first (+activity-mode-line-text)))
+        (should (eq first (+activity-mode-line-text)))
+        (cl-incf +activity--frame-index)
+        (should-not (equal first (+activity-mode-line-text)))))))
+
+(ert-deftest +activity-animation-advances-between-task-scans ()
+  (+activity-test-isolated
+    (let ((scans 0)
+          (+activity--count 1)
+          (+activity--last-count (+ (float-time) 10)))
+      (cl-letf (((symbol-function '+activity-count)
+                 (lambda () (cl-incf scans) 1)))
+        ;; A clock reset triggers one recount. The next animation frame
+        ;; reuses that count even when its frame index has advanced.
+        (+activity--tick)
+        (+activity--tick)
+        (should (= scans 1))
+        (should (= +activity--frame-index 2))))))
+
 (ert-deftest +activity-empty-task-snapshot-does-not-rescan-per-process ()
   (+activity-test-isolated
     (let ((process (make-pipe-process :name "activity-service" :noquery t))
@@ -644,13 +695,13 @@
         (save-window-excursion
           (switch-to-buffer buffer)
           (with-current-buffer buffer
-            (setq-local +performance--tab-state (etaf-ref 'activity)))
+            (setq-local +performance--tab-state 'activity))
           (cl-letf (((symbol-function '+activity--refresh) #'ignore)
                     ((symbol-function '+activity-board/refresh)
                      (lambda () (cl-incf refreshes))))
             (+activity-noema--changed)
             (with-current-buffer buffer
-              (etaf-set-value +performance--tab-state 'processes))
+              (setq +performance--tab-state 'processes))
             (+activity-noema--changed)
             (should (= refreshes 2))))
       (kill-buffer buffer))))
@@ -664,7 +715,7 @@
         (save-window-excursion
           (switch-to-buffer buffer)
           (with-current-buffer buffer
-            (setq-local +performance--tab-state (etaf-ref 'activity)))
+            (setq-local +performance--tab-state 'activity))
           (cl-letf (((symbol-function 'aaron-ui-float-panel-for-buffer)
                      (lambda (&rest _) 'hidden-panel))
                     ((symbol-function 'aaron-ui-float-visible-p)

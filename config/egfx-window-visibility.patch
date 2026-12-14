@@ -1,0 +1,58 @@
+--- a/native/core/egfx_host_macos.m
++++ b/native/core/egfx_host_macos.m
+@@ -234,8 +234,54 @@
+ @property (nonatomic, assign) NSInteger zOrder;
+ @end
+ 
+-@implementation EgfxClipView
++@implementation EgfxClipView {
++	BOOL _reportedWindowVisibility;
++	BOOL _windowVisible;
++}
++
++- (void)viewWillMoveToWindow:(NSWindow *)window
++{
++	[[NSNotificationCenter defaultCenter] removeObserver:self
++		name:NSWindowDidChangeOcclusionStateNotification object:nil];
++	_reportedWindowVisibility = NO;
++	[super viewWillMoveToWindow:window];
++}
++
++- (void)viewDidMoveToWindow
++{
++	[super viewDidMoveToWindow];
++	egfx_host_t *h = _host;
++	NSWindow *window = self.window;
++	if (!window || !h || !h->surf || !h->surf->init_args
++	    || strcmp(h->surf->init_args, "window-visibility") != 0)
++		return;
++	[[NSNotificationCenter defaultCenter] addObserver:self
++		selector:@selector(egfxWindowVisibilityChanged:)
++		name:NSWindowDidChangeOcclusionStateNotification object:window];
++	[self egfxWindowVisibilityChanged:nil];
++}
+ 
++- (void)egfxWindowVisibilityChanged:(NSNotification *)notification
++{
++	(void) notification;
++	egfx_host_t *h = _host;
++	NSWindow *window = self.window;
++	if (!window || !h || !h->surf || atomic_load_explicit(&h->destroyed, memory_order_acquire))
++		return;
++	BOOL visible = (window.occlusionState & NSWindowOcclusionStateVisible) != 0;
++	if (_reportedWindowVisibility && visible == _windowVisible)
++		return;
++	_reportedWindowVisibility = YES;
++	_windowVisible = visible;
++	egfx_kv_t field = { .key = "visible", .value = { .kind = EGFX_VAL_BOOL, .as.b = visible } };
++	egfx_surface_emit_custom(h->surf, "window-visibility", &field, 1);
++}
++
++- (void)dealloc
++{
++	[[NSNotificationCenter defaultCenter] removeObserver:self];
++}
++
+ - (NSView *)hitTest:(NSPoint)point
+ {
+ 	egfx_host_t *h = _host;

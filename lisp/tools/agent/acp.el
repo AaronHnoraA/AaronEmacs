@@ -69,6 +69,7 @@ this hook when a full snapshot is unnecessary for the privacy decision.")
 (declare-function remote-resolve-emacs-file-name "remote-fs" (file-name &optional directory))
 (declare-function remote-prefetch-ancestor-markers "remote-fs" (directory))
 (declare-function agent-shell-insert "agent-shell" (&rest args))
+(declare-function +agent-flutter-chat-focus-input "tools/agent/chat-flutter" ())
 (declare-function shell-maker-finish-output "shell-maker" (&rest args))
 (declare-function evil-define-minor-mode-key "evil-core" (state mode key def &rest bindings))
 (declare-function evil-insert-state "evil-states" (&optional arg))
@@ -2033,7 +2034,9 @@ The package's own cleanup still owns the physical client and protocol."
 	(condition-case err (funcall function buffer)
           (error (message "Agent close observer: %s" (error-message-string err)))))
       (dolist (window (+agent-view-windows buffer))
-	(unless (window-parameter window 'aaron-ui-preview)
+        (when (and (window-live-p window)
+                   (eq (+agent-view-session (window-buffer window)) buffer)
+                   (not (window-parameter window 'aaron-ui-preview)))
           (if next
               (+agent-view-present next window)
             ;; Each view restores its own editor; never fall through native
@@ -2176,7 +2179,7 @@ renders.  Return non-nil when a prompt was written now."
       ;; Also repair sessions that completed before this code was loaded.
       ;; The native persistent prompt supports input during generation.
       (unless (+agent-acp-request-active-p buffer) (+agent-acp-restore-prompt buffer)))
-    (+agent-gpu-chat-focus 'composer)
+    (+agent-view-focus-input)
     buffer))
 
 (defun +agent-acp-help ()
@@ -3163,8 +3166,6 @@ acp.el starts it at the first request, so every session event checks."
   (when (+agent-acp-agent-buffer-p buffer)
     (with-current-buffer buffer (+agent-acp--watch-lifecycle-h))))
 
-(autoload '+agent-gpu-chat-focus "tools/agent/gpu-chat")
-(autoload '+agent-gpu-chat-reading-toggle "tools/agent/gpu-chat")
 
 (defun +agent-acp-show-buffer (buffer)
   "Show agent BUFFER in its project Agent window and hydrate deferred output."
@@ -3183,14 +3184,20 @@ acp.el starts it at the first request, so every session event checks."
   (+agent-view-hide (+agent-acp-command-buffer buffer)))
 
 (defun +agent-acp-review-request (&optional buffer)
-  "Open BUFFER at its ETAF approval controls or unanswered form."
+  "Open BUFFER at its approval controls or unanswered form."
   (interactive)
   (let* ((buffer (+agent-acp-command-buffer buffer))
          (attention (plist-get (+agent-session-snapshot buffer) :attention-kind)))
     (unless (memq attention '(permission input))
       (user-error "This session has no pending approval or question"))
     (+agent-acp-show-buffer buffer)
-    (+agent-gpu-chat-focus 'requests)))
+    (cond ((and (fboundp '+agent-flutter-chat-focus-input)
+                (+agent-flutter-chat-focus-input)))
+          ((eq (window-buffer) buffer)
+           (if (eq attention 'input)
+               (agent-shell-elicitation-jump-to-latest-form)
+             (agent-shell-jump-to-latest-permission-button-row)))
+          (t (user-error "The session is not visible in its presentation window")))))
 
 (defun +agent-acp--display-buffer-a (orig buffer &rest args)
   "Route every interactive agent-shell display through the shared workspace.
@@ -3240,14 +3247,16 @@ workspace is meant to replace."
     (apply original arguments)))
 
 (defun +agent-acp--restart-from-presentation-a (original &rest arguments)
-  "Preserve the current ETAF windows while restarting their client."
-  (if +agent-view-session-buffer
-      (let ((session-id (plist-get arguments :session-id)))
-        (+agent-acp-restart-native +agent-view-session-buffer session-id (not session-id)))
-    (apply original arguments)))
+  "Preserve the draft, queue and windows when restarting a displayed session."
+  (let ((buffer (or +agent-view-session-buffer
+                    (and (derived-mode-p 'agent-shell-mode) (current-buffer)))))
+    (if (and buffer (not (bound-and-true-p +window-buffer-replacement)))
+        (let ((session-id (plist-get arguments :session-id)))
+          (+agent-acp-restart-native buffer session-id (not session-id)))
+      (apply original arguments))))
 
 (defun +agent-acp--viewport-show (&rest arguments)
-  "Present the upstream viewport request ARGUMENTS in the ETAF chat."
+  "Present the upstream viewport request ARGUMENTS in the shared conversation."
   (let* ((buffer (or (plist-get arguments :shell-buffer) (agent-shell--shell-buffer)))
          (override (plist-get arguments :override))
          (append (or (plist-get arguments :append)
@@ -3267,9 +3276,7 @@ workspace is meant to replace."
               (setq result (list (cons :buffer buffer) (cons :start start) (cons :end (point-max))))
               (when (and submit (not (string-blank-p override)))
                 (goto-char (point-max))
-                (agent-shell-submit))
-              (when (fboundp '+agent-gpu-chat--sync-native-draft)
-                (+agent-gpu-chat--sync-native-draft result)))
+                (agent-shell-submit)))
           (setq append override))))
     (when (and append (not (string-blank-p append)))
       (setq result (agent-shell--insert-to-shell-buffer :text append :shell-buffer buffer
@@ -3279,59 +3286,74 @@ workspace is meant to replace."
     (or result (list (cons :buffer buffer)))))
 
 (defun +agent-acp--viewport-compose ()
-  "Open the Agent Shell input in its ETAF view."
+  "Open the Agent Shell input in the shared view."
   (agent-shell--display-viewport-when-ready :shell-buffer (agent-shell--shell-buffer) :edit t))
 
 (defun +agent-acp--viewport-action (action &rest arguments)
-  "Dispatch an existing Agent Shell viewport ACTION to the shared conversation."
+  "Dispatch a legacy viewport ACTION through the current conversation."
   (let ((backend (or (+agent-view--legacy-shell (current-buffer))
                      (+agent-acp-command-buffer))))
-    (unless (eq +agent-view-session-buffer backend)
+    (unless (eq (+agent-view-session (window-buffer)) backend)
       (+agent-acp-show-buffer backend))
-    (with-current-buffer (window-buffer)
-      (let ((chat (buffer-local-value '+agent-gpu-chat--session backend))
-            (history +agent-gpu-chat--history))
-        (pcase action
-          ('latest (+agent-gpu-chat-read-latest))
-          ('toggle-reading (+agent-gpu-chat-reading-toggle))
-          ('quote (+agent-gpu-chat--quote chat (car arguments)))
-          ('reply (+agent-gpu-chat--quick-reply chat (car arguments)))
-          ('item (+agent-gpu-chat--move-item chat (car arguments)))
-          ('prompt-history
-           (+agent-gpu-chat-focus 'composer)
-           (+agent-gpu-chat--prompt-history chat (car arguments)))
-          ('search-prompts
-           (+agent-gpu-chat-focus 'composer)
-           (+agent-gpu-chat--pick-prompt chat))
-          ('actions (call-interactively #'+agent-session-menu))
-          ('send
-           (when (string-blank-p (etaf-value (+agent-gpu-chat-draft chat)))
-             (user-error "Nothing to send"))
-           (+agent-gpu-chat--submit chat (car arguments))
-           (when (cadr arguments) (+agent-acp-hide backend)))
-          ('cancel
-           (let ((draft (etaf-value (+agent-gpu-chat-draft chat))))
-             (when (or (string-blank-p draft) (y-or-n-p "Discard composed prompt? "))
-               (etaf-text-input-end 'blur)
-               (+agent-gpu-chat--set-draft chat "")
-               (if agent-shell-viewport-dismiss-on-send
-                   (+agent-acp-hide backend)
-                 (+agent-gpu-chat-read-latest)))))
-          ('page
-           (let ((count (car arguments)))
-             (unless (zerop count)
-               (unless (etaf-value history) (+agent-gpu-chat-read-latest))
-               (let* ((direction (if (< count 0) 'earlier 'later))
-                      (available (if (< count 0) :earlier :later)))
-                 (cl-loop repeat (abs count)
-                          while (etaf-value history)
-                          do (cond
-                              ((plist-get (etaf-value history) available)
-                               (+agent-gpu-chat--page-direction chat history direction))
-                              ((eq direction 'later) (+agent-gpu-chat-focus 'composer))
-                              (t (cl-return)))))
-               (when (and (cadr arguments) (etaf-value history))
-                 (+agent-gpu-chat--scroll 'start))))))))))
+    (pcase action
+      ((or 'latest 'toggle-reading 'page 'item)
+       (if-let* ((view (window-parameter (selected-window) '+agent-flutter-chat-view))
+                 (host (+agent-flutter-chat-view-host view)))
+           (emacs-flutter-request host "chat/scroll"
+                                  (pcase action
+                                    ('page (list :page (car arguments)))
+                                    ('item (list :item (car arguments))))
+                                  #'ignore)
+         (when (eq (window-buffer) backend)
+           (pcase action
+             ((or 'latest 'toggle-reading) (goto-char (point-max)))
+             ('page (scroll-up-command (car arguments)))
+             ('item (forward-line (car arguments)))))))
+      ('actions (call-interactively #'+agent-session-menu))
+      ('reply
+       (agent-shell--insert-to-shell-buffer :text (car arguments) :shell-buffer backend
+                                            :no-focus t)
+       (+agent-acp-focus-input backend))
+      ('quote
+       (let ((text (and (use-region-p) (buffer-substring-no-properties
+                                       (region-beginning) (region-end)))))
+         (when (or (car arguments) (not text))
+           (let (kill-ring kill-ring-yank-pointer interprogram-cut-function)
+             (with-current-buffer backend (agent-shell-copy-last-output))
+             (setq text (car kill-ring))))
+         (when text
+           (agent-shell--insert-to-shell-buffer
+            :text (concat (mapconcat (lambda (line) (concat "> " line))
+                                     (split-string text "\n") "\n") "\n\n")
+            :shell-buffer backend :no-focus t))
+         (+agent-acp-focus-input backend)))
+      ((or 'prompt-history 'search-prompts)
+       (+agent-acp-focus-input backend)
+       (if (derived-mode-p '+agent-flutter-chat-draft-mode)
+           (if (eq action 'search-prompts)
+               (+agent-flutter-chat-search-prompts)
+             (+agent-flutter-chat--recall (car arguments)))
+         (if (eq action 'search-prompts)
+             (let ((prompt (completing-read "Prompt history: "
+                                            (ring-elements comint-input-ring) nil t)))
+               (unless (string-empty-p prompt)
+                 (replace-region-contents (agent-shell--prompt-input-start) (point-max)
+                                          (lambda () prompt))))
+           (comint-previous-input (car arguments)))))
+      ('send
+       (+agent-acp-focus-input backend)
+       (if (derived-mode-p '+agent-flutter-chat-draft-mode)
+           (+agent-flutter-chat-submit (car arguments))
+         (with-current-buffer backend
+           (goto-char (point-max))
+           (if (car arguments) (agent-shell-submit-override) (agent-shell-submit))))
+       (when (cadr arguments) (+agent-acp-hide backend)))
+      ('cancel
+       (with-current-buffer backend
+         (when-let* ((start (agent-shell--prompt-input-start))
+                     ((or (= start (point-max)) (y-or-n-p "Discard composed prompt? "))))
+           (delete-region start (point-max))
+           (when agent-shell-viewport-dismiss-on-send (+agent-acp-hide backend))))))))
 
 (defun +agent-acp--shell-toggle ()
   "Toggle the existing Agent Shell conversation in the current frame."
@@ -3363,7 +3385,8 @@ workspace is meant to replace."
                            agent-shell-viewport-view-last agent-shell-viewport-compose-peek-last
                            agent-shell-viewport-refresh agent-shell-prompt-compose agent-shell-other-buffer)))
   (when-let* ((modes (get command 'command-modes)))
-    (put command 'command-modes (cl-adjoin '+agent-gpu-chat-mode modes))))
+    (put command 'command-modes (cl-adjoin 'emacs-flutter-mode
+                                          (cl-adjoin '+agent-flutter-chat-draft-mode modes)))))
 (setq agent-shell-viewport-display-function #'+agent-acp--viewport-show
       agent-shell-viewport-command-function #'+agent-acp--viewport-action)
 (advice-add 'agent-shell-prompt-compose :override #'+agent-acp--viewport-compose)

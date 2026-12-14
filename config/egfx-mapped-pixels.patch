@@ -1,0 +1,264 @@
+--- a/native/core/egfx_dispatch.c
++++ b/native/core/egfx_dispatch.c
+@@ -57,6 +57,24 @@
+ 		g_d2_subvp_fn(s->provider_user, fb_w, fb_h, vp_x, vp_y);
+ }
+ 
++bool
++egfx_core_upload_shared_bgra (egfx_surface_t *s, const char *path, int w, int h)
++{
++	/* macOS presents and dispatches provider calls on the main thread. */
++	if (!s || !g_blitter.upload_shared_bgra || s->gpu_desc.api != EGFX_GPU_METAL)
++		return false;
++	if (!s->blit_px)
++		s->blit_px = g_blitter.create(&s->gpu_desc);
++	if (!s->blit_px || !g_blitter.upload_shared_bgra(s->blit_px, path, w, h))
++		return false;
++
++	egfx_mutex_lock(&s->mu);
++	s->staged_w = s->staged_h = 0;
++	atomic_fetch_add_explicit(&s->staged_gen, 1, memory_order_release);
++	egfx_mutex_unlock(&s->mu);
++	return true;
++}
++
+ void
+ egfx_core_destroy_blitter (egfx_surface_t *s)
+ {
+@@ -154,6 +172,9 @@
+ 		ph = s->staged_h;
+ 		gen = sg;
+ 		need_upload = true;
++	} else if (!has_staged && sg != bg) {
++		/* The shared upload already reached the Metal texture. */
++		atomic_store_explicit(&s->blit_uploaded_gen, sg, memory_order_release);
+ 	}
+ 	egfx_mutex_unlock(&s->mu);
+ 
+--- a/native/core/egfx_internal.h
++++ b/native/core/egfx_internal.h
+@@ -122,6 +122,7 @@
+ 	bool (*render)(void *blitter, int phys_w, int phys_h, const float clear_rgba[4]);
+ 	bool (*grab)(void *blitter, int w, int h, const float clear_rgba[4], uint8_t *dst_rgba);
+ 	void (*destroy)(void *blitter);
++	bool (*upload_shared_bgra)(void *blitter, const char *path, int w, int h);
+ } egfx_blitter_ops_t;
+ 
+ struct egfx_surface {
+--- a/native/providers/egfx_provider_pixels.c
++++ b/native/providers/egfx_provider_pixels.c
+@@ -145,6 +145,21 @@
+ 		out_result->as.b = true;
+ 		return true;
+ 	}
++	if (strcmp(method, "present-shared-bgra") == 0) {
++		int w, h;
++		if (nargs != 3 || args[0].kind != EGFX_VAL_STRING || !args[0].as.str.ptr
++		    || !px_read_int(&args[1], &w) || !px_read_int(&args[2], &h)
++		    || w <= 0 || h <= 0 || w > 8192 || h > 8192) {
++			snprintf(err_buf, err_cap, "pixels present-shared-bgra requires (path width height)");
++			return false;
++		}
++		bool ok = egfx_core_upload_shared_bgra(st->surf, args[0].as.str.ptr, w, h);
++		if (ok)
++			st->host->request_redraw(st->surf);
++		out_result->kind = EGFX_VAL_BOOL;
++		out_result->as.b = ok;
++		return true;
++	}
+ 	if (strcmp(method, "present-file") == 0) {
+ 		if (nargs < 4 || args[0].kind != EGFX_VAL_STRING || !args[0].as.str.ptr) {
+ 			snprintf(err_buf, err_cap, "pixels present-file requires (path width height format [stride])");
+--- a/native/providers/egfx_providers_init.c
++++ b/native/providers/egfx_providers_init.c
+@@ -51,6 +51,14 @@
+ 	egfx_gpu_px_destroy((egfx_gpu_px_t *) b);
+ }
+ 
++#ifdef __APPLE__
++static bool
++blitter_upload_shared_bgra (void *b, const char *path, int w, int h)
++{
++	return egfx_gpu_px_upload_shared_bgra((egfx_gpu_px_t *) b, path, w, h);
++}
++#endif
++
+ void
+ egfx_register_builtin_providers (const egfx_host_api_t *host)
+ {
+@@ -63,6 +71,9 @@
+ 		.render           = blitter_render,
+ 		.grab             = blitter_grab,
+ 		.destroy          = blitter_destroy,
++#ifdef __APPLE__
++		.upload_shared_bgra = blitter_upload_shared_bgra,
++#endif
+ 	};
+ 	egfx_core_set_text_measurer(egfx_text_measure);
+ 	egfx_core_set_pixel_blitter(&ops);
+--- a/native/providers/egfx_providers_internal.h
++++ b/native/providers/egfx_providers_internal.h
+@@ -63,7 +63,10 @@
+ 	bool (*render)(void *blitter, int phys_w, int phys_h, const float clear_rgba[4]);
+ 	bool (*grab)(void *blitter, int w, int h, const float clear_rgba[4], uint8_t *dst_rgba);
+ 	void (*destroy)(void *blitter);
++	bool (*upload_shared_bgra)(void *blitter, const char *path, int w, int h);
+ } egfx_prov_blitter_ops_t;
++extern bool egfx_core_upload_shared_bgra (egfx_surface_t *surface,
++                                            const char *path, int w, int h);
+ extern void egfx_core_set_pixel_blitter (const egfx_prov_blitter_ops_t *ops);
+ extern void egfx_core_set_d2_subviewport (const egfx_provider_vtable_t *vtable,
+                                           void (*fn)(void *user, int fb_w, int fb_h,
+@@ -133,6 +136,9 @@
+ egfx_gpu_px_t *egfx_gpu_px_create (const egfx_gpu_desc_t *gpu);
+ void egfx_gpu_px_resize (egfx_gpu_px_t *g, int phys_w, int phys_h);
+ void egfx_gpu_px_upload (egfx_gpu_px_t *g, const uint8_t *rgba, int w, int h);
++#ifdef __APPLE__
++bool egfx_gpu_px_upload_shared_bgra (egfx_gpu_px_t *blitter, const char *path, int w, int h);
++#endif
+ void egfx_gpu_px_set_present_mode (egfx_gpu_px_t *g, egfx_fit_mode_t fit,
+                                    egfx_filter_mode_t filter);
+ void egfx_gpu_px_set_subviewport (egfx_gpu_px_t *g, int fb_w, int fb_h,
+--- a/native/providers/egfx_metal_macos.m
++++ b/native/providers/egfx_metal_macos.m
+@@ -19,7 +19,11 @@
+ 
+ #include "egfx_providers_internal.h"
+ 
++#include <fcntl.h>
+ #include <pthread.h>
++#include <sys/mman.h>
++#include <sys/stat.h>
++#include <unistd.h>
+ #include <stdlib.h>
+ #include <string.h>
+ 
+@@ -613,6 +617,12 @@
+ 	__unsafe_unretained CAMetalLayer *layer;
+ 	dispatch_semaphore_t inflight_sem;
+ 	id<MTLTexture> texs[EGFX_MTL_PX_RING];
++	id<MTLBuffer> shared_frames[2];
++	dev_t shared_devices[2];
++	ino_t shared_inodes[2];
++	int shared_next;
++	id<MTLTexture> shared_tex;
++	bool use_shared_tex;
+ 	int tex_w[EGFX_MTL_PX_RING];
+ 	int tex_h[EGFX_MTL_PX_RING];
+ 	int cur_tex;
+@@ -696,10 +706,95 @@
+ 			              bytesPerRow:(NSUInteger) w * 4u];
+ 			m->cur_tex = s;
+ 			m->has_tex = true;
++			m->use_shared_tex = false;
+ 		}
+ 	}
+ }
++
++static id<MTLBuffer>
++mtl_px_shared_buffer (egfx_gpu_px_t *m, const char *path, size_t bytes)
++{
++	int fd = open(path, O_RDONLY | O_CLOEXEC);
++	if (fd < 0)
++		return nil;
++	struct stat info;
++	if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size != (off_t) bytes) {
++		close(fd);
++		return nil;
++	}
++	for (int i = 0; i < 2; i++) {
++		if (m->shared_frames[i] && m->shared_devices[i] == info.st_dev
++		    && m->shared_inodes[i] == info.st_ino) {
++			close(fd);
++			return m->shared_frames[i];
++		}
++	}
+ 
++	size_t page = (size_t) getpagesize();
++	size_t aligned = (bytes + page - 1u) / page * page;
++	void *map = mmap(NULL, aligned, PROT_READ, MAP_SHARED, fd, 0);
++	close(fd);
++	if (map == MAP_FAILED)
++		return nil;
++	id<MTLBuffer> buffer = [m->sh->device newBufferWithBytesNoCopy:map length:aligned
++		options:MTLResourceStorageModeShared
++		deallocator:^(void *address, NSUInteger length) { munmap(address, length); }];
++	if (!buffer) {
++		munmap(map, aligned);
++		return nil;
++	}
++	int slot = m->shared_next;
++	m->shared_frames[slot] = buffer;
++	m->shared_devices[slot] = info.st_dev;
++	m->shared_inodes[slot] = info.st_ino;
++	m->shared_next = (slot + 1) % 2;
++	return buffer;
++}
++
++bool
++egfx_gpu_px_upload_shared_bgra (egfx_gpu_px_t *m, const char *path, int w, int h)
++{
++	if (!m || !m->sh->device.hasUnifiedMemory)
++		return false;
++	@autoreleasepool {
++		size_t stride = (size_t) w * 4u;
++		id<MTLBuffer> source = mtl_px_shared_buffer(m, path, stride * (size_t) h);
++		if (!source)
++			return false;
++
++		id<MTLTexture> texture = m->shared_tex;
++		if (texture.width != (NSUInteger) w || texture.height != (NSUInteger) h) {
++			MTLTextureDescriptor *desc = [MTLTextureDescriptor
++				texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
++				width:(NSUInteger) w height:(NSUInteger) h mipmapped:NO];
++			desc.usage = MTLTextureUsageShaderRead;
++			desc.storageMode = MTLStorageModePrivate;
++			texture = [m->sh->device newTextureWithDescriptor:desc];
++			if (!texture)
++				return false;
++		}
++		id<MTLCommandBuffer> cmd = [m->sh->queue commandBuffer];
++		id<MTLBlitCommandEncoder> blit = [cmd blitCommandEncoder];
++		if (!blit)
++			return false;
++		[blit copyFromBuffer:source sourceOffset:0 sourceBytesPerRow:stride
++			sourceBytesPerImage:stride * (size_t) h
++			sourceSize:MTLSizeMake((NSUInteger) w, (NSUInteger) h, 1)
++			toTexture:texture destinationSlice:0 destinationLevel:0
++			destinationOrigin:MTLOriginMake(0, 0, 0)];
++		[blit endEncoding];
++		[cmd commit];
++		/* Lisp acknowledges the slot on return. Finish reading it before
++		   Flutter is allowed to reuse it. Rendering uses this same queue. */
++		[cmd waitUntilCompleted];
++		if (cmd.status != MTLCommandBufferStatusCompleted)
++			return false;
++		m->shared_tex = texture;
++		m->use_shared_tex = true;
++		return true;
++	}
++}
++
+ static bool
+ mtl_px_encode (egfx_gpu_px_t *m, id<MTLTexture> target, bool is_rgba_rt,
+                int phys_w, int phys_h, const float clear_rgba[4],
+@@ -728,7 +823,8 @@
+ 	int vh = (int) target.height;
+ 	if (vw <= 0) vw = phys_w;
+ 	if (vh <= 0) vh = phys_h;
+-	id<MTLTexture> src_tex = m->has_tex ? m->texs[m->cur_tex] : nil;
++	id<MTLTexture> src_tex = m->use_shared_tex ? m->shared_tex
++		: (m->has_tex ? m->texs[m->cur_tex] : nil);
+ 	int vx = 0, vy = 0, vpw = vw, vph = vh;
+ 	if (src_tex)
+ 		egfx_px_compute_viewport(m->fit_mode,
+@@ -824,6 +920,9 @@
+ 	@autoreleasepool {
+ 		for (int i = 0; i < EGFX_MTL_PX_RING; i++)
+ 			m->texs[i] = nil;
++		m->shared_frames[0] = nil;
++		m->shared_frames[1] = nil;
++		m->shared_tex = nil;
+ 		m->grab_tex = nil;
+ 		m->inflight_sem = nil;
+ 	}

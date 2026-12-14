@@ -3,6 +3,7 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'tools/agent/manager)
+(require 'tools/agent/manager-flutter)
 (require 'term/portal/popup)
 
 (defun agent-manager-tests--dispose (buffer)
@@ -59,51 +60,37 @@
         (private (agent-manager-tests--session "private")))
     (unwind-protect
         (with-temp-buffer
-          (setq-local +agent-manager--model (etaf-ref nil)
+          (setq-local +agent-manager--model (list :sessions nil)
                       +agent-manager--selected b)
           (let ((+agent-session-private-functions
                  (list (lambda (session) (eq (plist-get session :buffer) private)))))
            (cl-letf (((symbol-function '+agent-acp-sessions)
                      (lambda (&rest _) (mapcar #'+agent-session-snapshot (list a b private)))))
             (+agent-manager-refresh)
-            (should (= (plist-get (etaf-value +agent-manager--model) :total) 2))
-            (should (eq (plist-get (etaf-value +agent-manager--model) :selected) b))
+            (should (= (plist-get +agent-manager--model :total) 2))
+            (should (eq (plist-get +agent-manager--model :selected) b))
             (with-current-buffer b (setq +agent-acp-attention 'permission))
             (+agent-manager-refresh)
             (should (eq +agent-manager--selected b))
             (should (eq (buffer-local-value '+agent-acp-attention b) 'permission)))))
       (agent-manager-tests--dispose a) (agent-manager-tests--dispose b) (agent-manager-tests--dispose private))))
 
-(ert-deftest agent-manager-c11-real-etaf-controls-render-and-scroll ()
-  (let* ((agents (cl-loop for index below 24 collect (agent-manager-tests--session (format "task-%02d" index))))
-         (buffer (generate-new-buffer " *agent-manager-view-test*"))
-         (model (etaf-ref (list :sessions (mapcar #'+agent-session-snapshot agents)
-                                :selected (car agents) :scope 'all :query "" :total 24 :attention 0))))
+(ert-deftest agent-manager-c11-bounded-view-includes-the-selected-session ()
+  (let* ((agents (cl-loop for index below 90 collect (agent-manager-tests--session (format "task-%02d" index))))
+         (model (list :sessions (mapcar #'+agent-session-snapshot agents)
+                      :selected (nth 82 agents) :scope 'all :query "" :total 90 :attention 0)))
     (unwind-protect
-        (progn
-          (etaf-mount buffer (etaf-view (+agent-manager-page :model model :owner buffer))
-                      '(:viewport-width 1000 :viewport-height 32))
-          (with-current-buffer buffer
-            (let ((runtime (etaf-runtime-for-buffer buffer)))
-              (should (string-match-p "Sessions" (buffer-substring-no-properties (point-min) (point-max))))
-              (should (string-match-p "All 24" (buffer-substring-no-properties (point-min) (point-max))))
-              (should (string-match-p "RET open" (buffer-substring-no-properties (point-min) (point-max))))
-              (should (string-match-p "q return" (buffer-string)))
-              (should (> (etaf-scroll-to runtime 'agent-manager-list 'end) 0))
-              (should (= (etaf-scroll-to runtime 'agent-manager-list 0) 0)))))
-      (agent-manager-tests--dispose buffer) (mapc #'agent-manager-tests--dispose agents))))
+        (let ((snapshot (+agent-manager-flutter--snapshot model)))
+          (should (= 90 (plist-get snapshot :total)))
+          (should (= 80 (plist-get snapshot :pageStart)))
+          (should (seq-find (lambda (row) (eql (plist-get row :id) (plist-get snapshot :selected)))
+                            (plist-get snapshot :rows))))
+      (mapc #'agent-manager-tests--dispose agents))))
 
-(ert-deftest agent-manager-c11-empty-view-has-a-working-new-entry ()
-  (let* ((buffer (generate-new-buffer " *agent-manager-empty-test*"))
-         (model (etaf-ref '(:sessions nil :selected nil :scope all :query "" :total 0 :attention 0))))
-    (unwind-protect
-        (progn
-          (etaf-mount buffer (etaf-view (+agent-manager-page :model model :owner buffer))
-                      '(:viewport-width 900 :viewport-height 30))
-          (with-current-buffer buffer
-            (should (string-match-p "No sessions here" (buffer-string)))
-            (should (string-match-p "New · n" (buffer-string)))))
-      (agent-manager-tests--dispose buffer))))
+(ert-deftest agent-manager-c11-empty-view-keeps-the-new-session-action ()
+  (let ((snapshot (+agent-manager-flutter--snapshot '(:scope all :query "" :total 0 :attention 0))))
+    (should (equal (plist-get snapshot :rows) []))
+    (should (eq (cdr (assoc "new" +agent-manager-flutter--actions)) '+agent-manager-new))))
 
 (ert-deftest agent-manager-c12-hiding-and-killing-ui-never-ends-execution ()
   (let ((agent (agent-manager-tests--session "keep-running"))
@@ -410,7 +397,7 @@
         (b (agent-manager-tests--session "second" "/tmp/two/")))
     (unwind-protect
         (with-temp-buffer
-          (setq +agent-manager--model (etaf-ref nil) +agent-manager--selected a)
+          (setq +agent-manager--model (list :sessions nil) +agent-manager--selected a)
           (cl-letf (((symbol-function '+agent-acp-sessions)
                      (lambda (&rest _) (mapcar #'+agent-session-snapshot (list a b)))))
             (+agent-manager-refresh)
@@ -418,32 +405,29 @@
             (should (eq +agent-manager--selected b))
             (+agent-manager-refresh)
             (should (= 1 (length (+agent-manager--visible-sessions
-                                  (plist-get (etaf-value +agent-manager--model) :sessions)))))
+                                  (plist-get +agent-manager--model :sessions)))))
             (+agent-manager-search "first")
             (should (eq +agent-manager--selected a))
             (should +agent-manager--collapsed)))
       (agent-manager-tests--dispose a) (agent-manager-tests--dispose b))))
 
-(ert-deftest agent-manager-c18-preview-refits-content-and-hide-detaches-real-buffer ()
+(ert-deftest agent-manager-c18-preview-splits-content-and-hide-detaches-real-buffer ()
   (require 'aaron-ui-float)
   (save-window-excursion
     (let* ((content (generate-new-buffer " *agent-content*"))
            (agent (agent-manager-tests--session "preview"))
            (panel (aaron-ui-float--make :buffer content :frame (selected-frame)
                                        :parent (selected-frame) :owned t))
-           (aaron-ui-float--panels (list panel)) fit-width preview)
+           (aaron-ui-float--panels (list panel)) preview)
       (unwind-protect
           (progn
             (switch-to-buffer content)
             (setq-local aaron-ui-float--current panel)
-            (cl-letf (((symbol-function 'etaf-runtime-for-buffer) (lambda (&rest _) 'runtime))
-                      ((symbol-function 'etaf-runtime-refit) (lambda (_ width &rest _) (setq fit-width width)))
-                      ((symbol-function 'make-frame-invisible) #'ignore)
+            (cl-letf (((symbol-function 'make-frame-invisible) #'ignore)
                       ((symbol-function 'select-frame-set-input-focus) #'ignore))
               (setq preview (aaron-ui-float-preview-buffer panel agent :sidebar-width 28))
               (select-window preview)
-              (aaron-ui-float--refit panel)
-              (should (= fit-width (window-body-width (get-buffer-window content) t)))
+              (should (window-live-p (get-buffer-window content)))
               (should (eq (+agent-view-session (window-buffer preview)) agent))
               (with-current-buffer agent (+agent-acp--attention-shown preview))
               (aaron-ui-float-hide panel)

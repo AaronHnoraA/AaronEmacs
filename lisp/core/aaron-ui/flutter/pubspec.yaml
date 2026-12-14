@@ -1,0 +1,14 @@
+name: aaron_flutter_panels
+publish_to: none
+
+environment:
+  sdk: ">=3.13.0 <4.0.0"
+
+dependencies:
+  collection: ^1.19.0
+  flutter:
+    sdk: flutter
+  emacs_host:
+    path: ../../../../site-lisp/emacs-flutter/dart/emacs_host
+  flutter_markdown_plus: 1.1.0
+  markdown: 7.3.1

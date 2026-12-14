@@ -54,7 +54,7 @@ changed.
 
 ## Core Architecture
 
-Yi 的应用分层、渲染选型与落地顺序见 [架构总览](architecture.md#yi-的应用架构)。新界面从 [Aaron UI 契约](design/elegant-ui.md) 和 [Emacs UI 模板](../templates/emacs-ui/README.md) 开始。
+Yi 的应用分层、渲染选型与迁移顺序见 [架构总览](architecture.md#yi-的应用架构)。现有界面参见 [Aaron UI 契约](design/elegant-ui.md) 和 [Emacs UI 模板](../templates/emacs-ui/README.md)。
 
 Pi 的会话所有权与工作流程见 [Pi 会话与项目助手](design/pi-sessions.md)，观察项（倒计时、hook、脚本）见 [Pi 的观察项](design/pi-watches.md)。
 
@@ -76,6 +76,8 @@ channels.
 - [agent-document-workspace](works/agent-document-workspace/README.md) Draft: document-driven tasks, a native Emacs sidebar, execution feedback and human review; [source study](works/agent-document-workspace/sources.md), [implementation plan](works/agent-document-workspace/implementation.md).
 - [nocodb](works/nocodb/README.md) Study: NocoDB's database views, grid feel, two Markdown parsers, workflow expression engine and AI use-case routing against Noema, with a per-module Noema audit (full test results, a live host run, fixes and recorded gaps); adopted as `noema-attribute-view` and the CSV/Markdown table grid.
 - [markdown-detail](works/markdown-detail/README.md) Study: Pele and AutumnMark against Noema Markdown details. [ETAF Markdown study](works/markdown-detail/etaf-md.md) covers the interface, parser, incremental rendering and the full component catalog.
+- [Flutter 迁移清单](works/flutter-etaf-migration.md) 记录 AaronEmacs 的 ETAF 界面、依赖和迁移验收。
+- [Agent Shell Flutter 聊天](works/agent-shell-flutter/README.md) 记录 Codex CLI 交互对照、聊天前端方案和切换条件。[实施计划](works/agent-shell-flutter/implementation.md)
 
 The ignored upstream clones remain under `works/doom-template/upstream/` and `works/neo-emacs/upstream/` for reference.
 

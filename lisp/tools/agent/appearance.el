@@ -15,7 +15,6 @@
 (declare-function +agent-acp-held-prompt-count "tools/agent/acp" (buffer))
 (declare-function +agent-acp-pending-prompt-count "tools/agent/acp" (buffer))
 (declare-function +agent-shell-busy-submit-steer-or-queue "tools/agent/config" (prompt))
-(declare-function +agent-gpu-chat--refresh-chrome "tools/agent/gpu-chat" (buffer))
 (defvar +agent-chat--welcome-enabled nil)
 
 (defun +agent-chat--start (original &rest arguments)
@@ -50,9 +49,7 @@
                                                 body 0 (min (- 6000 (length prefix)) (length body)))))))
           (when (or previous (< (length +agent-chat--startup-log) 24))
             (setf (alist-get id +agent-chat--startup-log nil nil #'equal)
-                  (cons (substring-no-properties title) text))
-            (when (fboundp '+agent-gpu-chat--refresh-chrome)
-              (+agent-gpu-chat--refresh-chrome buffer))))))
+                  (cons (substring-no-properties title) text))))))
     (unless (and record (member id +agent-chat--bootstrap-chrome))
       (apply original arguments))))
 

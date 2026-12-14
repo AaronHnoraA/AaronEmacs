@@ -36,6 +36,16 @@ Canvas image support and refresh API."
        (fboundp 'canvas-refresh)
        (image-type-available-p 'canvas)))
 
+(defvar egfx--native-module-file)
+
+(with-eval-after-load 'egfx
+  (when (eq system-type 'darwin)
+    (let ((module (expand-file-name
+                   (or egfx--native-module-file "var/emacs-flutter/egfx-canvas/egfx-core.dylib")
+                   user-emacs-directory)))
+      (when (file-readable-p module)
+        (setq egfx--native-module-file module)))))
+
 (defconst aaron-ui-wave-custom-colors
   '((fg "#EEF3FF")
     (fg-dim "#E0E8FF")

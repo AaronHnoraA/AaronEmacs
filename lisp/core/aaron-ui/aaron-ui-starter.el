@@ -1,16 +1,11 @@
-;;; aaron-ui-starter.el --- ETAF application and native buffers -*- lexical-binding: t; -*-
+;;; aaron-ui-starter.el --- Aaron UI and Native Canvas samples -*- lexical-binding: t; -*-
 
-(require 'aaron-ui-etaf)
-
-(declare-function canvas-refresh "image.c" (image &optional reload))
-(declare-function etaf-gpu-available-p "etaf-gpu" (&optional buffer-or-name))
-(declare-function etaf-gpu-info "etaf-gpu" (&optional buffer-or-name))
+(require 'aaron-ui-board)
 
 (defconst aaron-ui-starter--buffer-name "*Emacs UI Starter*")
 (defconst aaron-ui-starter--notes-buffer-name "*UI Starter Notes*")
 (defconst aaron-ui-starter--canvas-buffer-name "*UI Starter Canvas*")
-(defvar-local aaron-ui-starter--updates nil)
-(defvar-local aaron-ui-starter--graphics nil)
+(defvar-local aaron-ui-starter--updates 0)
 
 (defconst aaron-ui-starter--canvas-width 120)
 (defconst aaron-ui-starter--canvas-height 72)
@@ -62,7 +57,7 @@
   (add-hook 'change-major-mode-hook #'aaron-ui-starter--release-canvas nil t))
 
 (defun aaron-ui-starter-canvas ()
-  "Display a native pixel surface beside the ETAF application."
+  "Display a native pixel surface beside the native sample."
   (interactive)
   (unless (aaron-ui-native-canvas-available-p)
     (user-error "This frame has no Emacs Native Canvas"))
@@ -99,57 +94,44 @@
          (text-mode)
          (current-buffer)))))
 
-(etaf-define-component aaron-ui-starter-page (&key updates on-update)
-  "Show the application's UPDATES and dispatch ON-UPDATE on activation."
-  :setup (aaron-ui-etaf-provide-theme)
-  :view
-  (column :width 'stretch :padding '((lh 1) (ch 2)) :item-gap '(lh 1)
-    (etaf-label :text "Aaron UI" :variant 'heading)
-    (etaf-label :ref 'counter :text (format "Updates: %d" (etaf-value updates)))
-    (column :width 'stretch :item-gap '(lh 1)
-      (etaf-button :ref 'update-view :label "Update view" :variant 'primary
-                   :on-press on-update)
-      (etaf-button :ref 'edit-notes :label "Edit notes"
-                   :on-press #'aaron-ui-starter-edit-notes)
-      (when (aaron-ui-native-canvas-available-p)
-        (etaf-button :ref 'open-canvas :label "Native Canvas"
-                     :on-press #'aaron-ui-starter-canvas)))))
+(defun aaron-ui-starter--update ()
+  "Increment the starter's local counter and refresh its board."
+  (interactive)
+  (cl-incf aaron-ui-starter--updates)
+  (aaron-ui-starter--render))
+
+(defun aaron-ui-starter--render ()
+  "Render the native Aaron UI sample."
+  (aaron-ui-board-render
+   (lambda ()
+     (aaron-ui-board-insert-page-header
+      "Aaron UI" :subtitle (format "Updates: %d" aaron-ui-starter--updates)
+      :actions (append
+                '((:label "Update view" :command aaron-ui-starter--update :primary t)
+                  (:label "Edit notes" :command aaron-ui-starter-edit-notes))
+                (when (aaron-ui-native-canvas-available-p)
+                  '((:label "Native Canvas" :command aaron-ui-starter-canvas))))))))
 
 ;;;###autoload
 (defun aaron-ui-starter-open (&optional graphics)
-  "Open the sample with ETAF's text backend, or prefer EGFX with GRAPHICS.
-Interactively, a prefix argument requests GRAPHICS."
+  "Open the native UI sample.  With GRAPHICS open the Canvas sample."
   (interactive "P")
-  (let ((buffer (get-buffer-create aaron-ui-starter--buffer-name))
-        (graphics (and graphics (display-graphic-p))))
-    (switch-to-buffer buffer)
-    (unless (and (etaf-runtime-for-buffer buffer)
-                 (eq graphics aaron-ui-starter--graphics)
-                 (or (not graphics)
-                     (plist-get (aaron-ui-starter-renderer) :active)
-                     (not (etaf-gpu-available-p buffer))))
-      (let* ((updates (or aaron-ui-starter--updates (etaf-ref 0)))
-             (view (etaf-view
-                    (aaron-ui-starter-page
-                     :updates updates
-                     :on-update (lambda ()
-                                  (etaf-set-value updates (1+ (etaf-value updates))))))))
-        (if graphics
-            (aaron-ui-etaf-mount-graphics buffer view)
-          (etaf-mount buffer view))
-        (setq-local aaron-ui-starter--updates updates
-                    aaron-ui-starter--graphics graphics)))
-    buffer))
+  (if (and graphics (aaron-ui-native-canvas-available-p))
+      (aaron-ui-starter-canvas)
+    (let ((buffer (get-buffer-create aaron-ui-starter--buffer-name)))
+      (switch-to-buffer buffer)
+      (unless (derived-mode-p 'aaron-ui-board-mode) (aaron-ui-board-mode))
+      (aaron-ui-starter--render)
+      buffer)))
 
 (defun aaron-ui-starter-renderer ()
-  "Inspect the renderer currently publishing the sample View."
+  "Report the starter's current native presentation."
   (interactive)
-  (when (etaf-runtime-for-buffer aaron-ui-starter--buffer-name)
-    (let* ((gpu (and (featurep 'etaf-gpu)
-                     (etaf-gpu-info aaron-ui-starter--buffer-name)))
-           (info (if (plist-get gpu :active) gpu '(:backend text :active nil))))
-      (when (called-interactively-p 'interactive) (message "%S" info))
-      info)))
+  (let ((info (if (derived-mode-p 'aaron-ui-starter-canvas-mode)
+                  '(:backend canvas :active t)
+                '(:backend text :active t))))
+    (when (called-interactively-p 'interactive) (message "%S" info))
+    info))
 
 (provide 'aaron-ui-starter)
 ;;; aaron-ui-starter.el ends here

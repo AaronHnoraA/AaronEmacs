@@ -1,0 +1,180 @@
+--- a/native/providers/egfx_provider_2d.c
++++ b/native/providers/egfx_provider_2d.c
+@@ -21,6 +21,12 @@
+ #include <sys/stat.h>
+ 
+ #define D2_ATLAS_SIZE           2048
++#ifdef __APPLE__
++#define D2_ATLAS_MAX_HEIGHT     (4 * D2_ATLAS_SIZE)
++#define D2_ATLAS_FRAME_ATTEMPTS 4
++#else
++#define D2_ATLAS_FRAME_ATTEMPTS 2
++#endif
+ #define D2_ATLAS_HASH_CAP       4096
+ #define D2_MAX_LABELS           4096
+ #define D2_IMG_CACHE_CAP        EGFX_2D_IMG_CACHE_CAP
+@@ -213,6 +219,7 @@
+ 	int atlas_cx;
+ 	int atlas_cy;
+ 	int atlas_shelf_h;
++	int atlas_height;
+ 	int atlas_count;
+ 	uint64_t atlas_epoch;
+ 	d2_atlas_entry_t atlas[D2_ATLAS_HASH_CAP];
+@@ -563,6 +570,8 @@
+               const float fg_rgba[4], bool allow_reset)
+ {
+ 	if (!text || !text[0] || !st->gpu) return NULL;
++	if (st->atlas_height == 0)
++		st->atlas_height = D2_ATLAS_SIZE;
+ 	if (st->atlas_cx == 0) {
+ 		st->atlas_cx = 1;
+ 		st->atlas_cy = 1;
+@@ -625,21 +634,37 @@
+ 		if (!allow_reset) { free(rgba); return NULL; }
+ 		d2_atlas_reset(st);
+ 	}
+-	if (st->atlas_cx + rw + 2 >= D2_ATLAS_SIZE) {
+-		st->atlas_cx = 1;
+-		st->atlas_cy += st->atlas_shelf_h + 2;
+-		st->atlas_shelf_h = 0;
+-	}
+-	if (st->atlas_cy + rh + 2 >= D2_ATLAS_SIZE) {
+-		if (!allow_reset) { free(rgba); return NULL; }
+-		d2_atlas_reset(st);
+-	}
+-
+ 	int ax = st->atlas_cx;
+ 	int ay = st->atlas_cy;
+-	st->atlas_cx += rw + 2;
+-	if (rh > st->atlas_shelf_h)
+-		st->atlas_shelf_h = rh;
++	int shelf_h = st->atlas_shelf_h;
++	if (ax + rw + 2 >= D2_ATLAS_SIZE) {
++		ax = 1;
++		ay += shelf_h + 2;
++		shelf_h = 0;
++	}
++	if (ay + rh + 2 >= st->atlas_height) {
++		if (!allow_reset) {
++#ifdef __APPLE__
++			/* A clean atlas could not fit the current frame. Grow it only
++			   under pressure, keeping the initial texture for small surfaces. */
++			if (st->atlas_height < D2_ATLAS_MAX_HEIGHT) {
++				st->atlas_height *= 2;
++				egfx_gpu_2d_atlas_set_height(st->gpu, st->atlas_height);
++			} else
++#endif
++			{
++				free(rgba);
++				return NULL;
++			}
++		}
++		d2_atlas_reset(st);
++		ax = st->atlas_cx;
++		ay = st->atlas_cy;
++		shelf_h = st->atlas_shelf_h;
++	}
++	st->atlas_cx = ax + rw + 2;
++	st->atlas_cy = ay;
++	st->atlas_shelf_h = rh > shelf_h ? rh : shelf_h;
+ 
+ 	egfx_gpu_2d_atlas_upload(st->gpu, ax, ay, rw, rh, rgba);
+ 	free(rgba);
+@@ -675,9 +700,9 @@
+ 	slot->phys_w = rw;
+ 	slot->phys_h = rh;
+ 	slot->u0 = (float) ax / (float) D2_ATLAS_SIZE;
+-	slot->v0 = (float) ay / (float) D2_ATLAS_SIZE;
++	slot->v0 = (float) ay / (float) st->atlas_height;
+ 	slot->du = (float) rw / (float) D2_ATLAS_SIZE;
+-	slot->dv = (float) rh / (float) D2_ATLAS_SIZE;
++	slot->dv = (float) rh / (float) st->atlas_height;
+ 	slot->is_color = is_color;
+ 	slot->used = true;
+ 	st->atlas_count++;
+@@ -1969,11 +1994,11 @@
+ 	}
+ 
+ 	/* Pre-pass 2: resolve and atlas-upload all visible labels across ALL batches
+-	   BEFORE begin_frame.  On attempt 0, an atlas overflow resets the atlas and
+-	   restarts from batch 0 so earlier batches never reference evicted tiles. */
++	   BEFORE begin_frame. Restart after a reset or growth so every prepared
++	   batch uses the current texture and normalized coordinates. */
+ 	int inst_n = 0;
+ 	if (labels) {
+-		for (int attempt = 0; attempt < 2; attempt++) {
++		for (int attempt = 0; attempt < D2_ATLAS_FRAME_ATTEMPTS; attempt++) {
+ 			uint64_t start_epoch = st->atlas_epoch;
+ 			inst_n = 0;
+ 			bool restarted = false;
+@@ -2048,7 +2073,7 @@
+ 					d2_atlas_entry_t *entry = d2_atlas_get(
+ 						st, lb->text, lb->family, wsz, scale, lb->flags,
+ 						lb->rgba, attempt == 0);
+-					if (st->atlas_epoch != start_epoch && attempt == 0) {
++					if (st->atlas_epoch != start_epoch) {
+ 						restarted = true;
+ 						break;
+ 					}
+--- a/native/providers/egfx_providers_internal.h
++++ b/native/providers/egfx_providers_internal.h
+@@ -151,6 +151,9 @@
+ void egfx_gpu_2d_patch_shape_row (egfx_gpu_2d_t *g, int idx, const float row36[36]);
+ void egfx_gpu_2d_upload_groups (egfx_gpu_2d_t *g, const float *buf8, int count);
+ void egfx_gpu_2d_atlas_reset (egfx_gpu_2d_t *g);
++#ifdef __APPLE__
++void egfx_gpu_2d_atlas_set_height (egfx_gpu_2d_t *g, int height);
++#endif
+ void egfx_gpu_2d_atlas_upload (egfx_gpu_2d_t *g, int x, int y, int w, int h,
+                                const uint8_t *rgba);
+ uint32_t egfx_gpu_2d_img_create (egfx_gpu_2d_t *g, int w, int h, const uint8_t *rgba);
+--- a/native/providers/egfx_metal_macos.m
++++ b/native/providers/egfx_metal_macos.m
+@@ -869,6 +869,7 @@
+ 	int frame_slot;
+ 
+ 	id<MTLTexture> atlas_tex;
++	int atlas_height;
+ 	id<MTLTexture> img_texs[EGFX_MTL_IMG_SLOTS];
+ 
+ 	/* CPU mirror + triple-buffered shared GPU rings */
+@@ -914,12 +915,12 @@
+ };
+ 
+ static id<MTLTexture>
+-mtl_create_atlas_tex (id<MTLDevice> dev)
++mtl_create_atlas_tex (id<MTLDevice> dev, int height)
+ {
+ 	MTLTextureDescriptor *td = [MTLTextureDescriptor
+ 		texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+ 		                             width:EGFX_MTL_ATLAS_SIZE
+-		                            height:EGFX_MTL_ATLAS_SIZE
++		                            height:(NSUInteger) height
+ 		                         mipmapped:NO];
+ 	td.usage = MTLTextureUsageShaderRead;
+ 	td.storageMode = dev.hasUnifiedMemory ? MTLStorageModeShared : MTLStorageModeManaged;
+@@ -1032,6 +1033,13 @@
+ }
+ 
+ void
++egfx_gpu_2d_atlas_set_height (egfx_gpu_2d_t *m, int height)
++{
++	if (m)
++		m->atlas_height = height;
++}
++
++void
+ egfx_gpu_2d_atlas_upload (egfx_gpu_2d_t *m, int x, int y, int w, int h,
+                           const uint8_t *rgba)
+ {
+@@ -1039,7 +1047,8 @@
+ 		return;
+ 	@autoreleasepool {
+ 		if (!m->atlas_tex)
+-			m->atlas_tex = mtl_create_atlas_tex(m->sh->device);
++			m->atlas_tex = mtl_create_atlas_tex(m->sh->device,
++			                                  m->atlas_height > 0 ? m->atlas_height : EGFX_MTL_ATLAS_SIZE);
+ 		if (m->atlas_tex) {
+ 			[m->atlas_tex replaceRegion:MTLRegionMake2D((NSUInteger) x, (NSUInteger) y,
+ 			                                           (NSUInteger) w, (NSUInteger) h)

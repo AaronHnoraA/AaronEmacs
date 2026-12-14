@@ -39,7 +39,7 @@
 ;; The mode-line segment runs on every redisplay of every window, so it only
 ;; reads two cached values and never scans anything.  The scan happens in one
 ;; self-rescheduling timer, which polls slowly while idle and switches to the
-;; frame rate only while something runs.
+;; frame rate only while something runs and a frame can show the indicator.
 
 ;;; Code:
 
@@ -62,7 +62,6 @@
 (declare-function evil-set-initial-state "evil-core" (mode state))
 (declare-function aaron-ui-float-panel-for-buffer "aaron-ui-float" (buffer))
 (declare-function aaron-ui-float-visible-p "aaron-ui-float" (panel))
-(declare-function etaf-value "etaf-reactive" (source))
 (declare-function +remote-per-file-subprocess-affordable-p "remote/framework/tramp"
                   (&optional path))
 (declare-function remote-client-process-attributes "remote-core" (pid))
@@ -133,6 +132,9 @@ rate: once something is running the timer re-arms at
 The mode-line segment runs on every redisplay, so images are built once
 here rather than per draw.  `+activity/reload-sprites' empties it.")
 
+(defvar +activity--mode-line-cache (vector nil nil)
+  "Most recent formatted indicator for terminal and graphical windows.")
+
 (defun +activity--sprite (file)
   "Return the image for sprite FILE, or nil when it cannot be shown."
   (when (and file (display-graphic-p) (image-type-available-p 'xpm))
@@ -148,7 +150,10 @@ here rather than per draw.  `+activity/reload-sprites' empties it.")
 (defun +activity/reload-sprites ()
   "Forget cached sprites so edited frame files are picked up."
   (interactive)
+  (maphash (lambda (_ image) (when image (image-flush image t)))
+           +activity--sprite-cache)
   (clrhash +activity--sprite-cache)
+  (fillarray +activity--mode-line-cache nil)
   (force-mode-line-update t))
 
 (defalias 'activity-reload-sprites #'+activity/reload-sprites
@@ -307,7 +312,10 @@ Queued files have no process yet, so `process-list' cannot see them."
   "Cached frame counter, read by the mode-line segment.")
 
 (defvar +activity--timer nil
-  "One-shot timer that rescans and advances the frame, or nil.")
+  "One-shot timer for the work scan and native sprite animation.")
+
+(defvar +activity--last-count 0.0
+  "Time of the last work count, independent of the animation rate.")
 
 (defun +activity-count ()
   "Return the number of running tasks, scanning now."
@@ -320,9 +328,22 @@ Queued files have no process yet, so `process-list' cannot see them."
   "<mode-line> <mouse-1>" #'+activity/board)
 
 (defun +activity-mode-line-text ()
-  "Return the activity indicator.
-Runs on every redisplay of every window, so it only formats two cached
-values; the scan behind them happens in `+activity--tick'."
+  "Return the prepared sprite and count for the current display."
+  (let* ((slot (if (display-graphic-p) 1 0))
+         (frame (if (> +activity--count 0) +activity--frame-index 0))
+         (entry (aref +activity--mode-line-cache slot)))
+    (if (and entry
+             (eq +activity-indicator-style (nth 0 entry))
+             (= +activity--count (nth 1 entry))
+             (= frame (nth 2 entry)))
+        (nth 3 entry)
+      (let ((text (+activity--render-mode-line-text)))
+        (aset +activity--mode-line-cache slot
+              (list +activity-indicator-style +activity--count frame text))
+        text))))
+
+(defun +activity--render-mode-line-text ()
+  "Prepare one native Activity display string with a clickable sprite."
   (let* ((set (+activity--frame-set))
          (running (> +activity--count 0))
          (pick (lambda (frames)
@@ -365,9 +386,12 @@ values; the scan behind them happens in `+activity--tick'."
 ;;; -----------------------------------------------------------------------
 ;;; Timer
 
+(defconst +activity--frame-visibility-commands
+  '(iconify-frame make-frame-invisible make-frame-visible))
+
 (defun +activity--schedule ()
   "Arm the next scan, at the frame rate while running and slowly while not."
-  (unless +activity--timer
+  (when (and (not +activity--timer) (visible-frame-list))
     (setq +activity--timer
           (run-with-timer (if (> +activity--count 0)
                               (/ 1.0 (max 1 +activity-indicator-fps))
@@ -375,20 +399,39 @@ values; the scan behind them happens in `+activity--tick'."
                           nil #'+activity--tick))))
 
 (defun +activity--tick ()
-  "Rescan, advance the frame, and re-arm."
+  "Advance the native sprite while scanning for work at a lower rate."
   (setq +activity--timer nil)
-  (unwind-protect
-      (let ((previous +activity--count))
-        (+activity--poll)
-        (setq +activity--count (+activity-count))
-        (if (> +activity--count 0)
-            (setq +activity--frame-index (1+ +activity--frame-index))
-          (setq +activity--frame-index 0))
-        ;; Redraw while running, and once more on the edge back to rest.
-        (when (or (> +activity--count 0) (/= previous +activity--count))
-          (force-mode-line-update t)))
-    (when +activity-indicator-mode
-      (+activity--schedule))))
+  (when (visible-frame-list)
+    (unwind-protect
+        (let ((previous +activity--count)
+              (now (float-time)))
+          (when (or (< now +activity--last-count)
+                    (>= (- now +activity--last-count)
+                        (min 0.5 +activity-poll-interval)))
+            (+activity--poll)
+            (setq +activity--count (+activity-count)
+                  +activity--last-count now))
+          (if (> +activity--count 0)
+              (setq +activity--frame-index (1+ +activity--frame-index))
+            (setq +activity--frame-index 0))
+          ;; Redraw while running, and once more on the edge back to rest.
+          (when (or (> +activity--count 0) (/= previous +activity--count))
+            (force-mode-line-update t)))
+      (when +activity-indicator-mode
+        (+activity--schedule)))))
+
+(defun +activity--sync-frame-visibility (&rest _)
+  "Stop animation when all frames hide and refresh on their return."
+  (when +activity-indicator-mode
+    (if (visible-frame-list)
+        (unless +activity--timer
+          (+activity--poll)
+          (+activity--refresh)
+          (+activity--schedule)
+          (force-mode-line-update t))
+      (when (timerp +activity--timer)
+        (cancel-timer +activity--timer)
+        (setq +activity--timer nil)))))
 
 (defun +activity-source-changed ()
   "Recount and update a visible monitor after a provider's snapshot changed."
@@ -401,7 +444,7 @@ values; the scan behind them happens in `+activity--tick'."
                    (get-buffer-window buffer t))
                  (with-current-buffer buffer
                    (and (bound-and-true-p +performance--tab-state)
-                        (memq (etaf-value +performance--tab-state)
+                        (memq +performance--tab-state
                               '(activity processes)))))
         (with-current-buffer buffer
           (+activity-board/refresh))))))
@@ -412,14 +455,16 @@ A pending scan is re-armed whenever the count changed, because the two
 rates differ: a timer armed while resting is two seconds away, and work
 starting under it would otherwise stand still until it fired."
   (let ((previous +activity--count))
-    (setq +activity--count (+activity-count))
+    (setq +activity--count (+activity-count)
+          +activity--last-count (float-time))
     (unless (= previous +activity--count)
       (when (timerp +activity--timer)
         (cancel-timer +activity--timer))
       (setq +activity--timer nil)
       (when +activity-indicator-mode
         (+activity--schedule))
-      (force-mode-line-update t))))
+      (when (visible-frame-list)
+        (force-mode-line-update t)))))
 
 ;;;###autoload
 (define-minor-mode +activity-indicator-mode
@@ -432,9 +477,16 @@ starting under it would otherwise stand still until it fired."
           (setq-default mode-line-misc-info
                         (append (default-value 'mode-line-misc-info)
                                 (list +activity--mode-line-entry))))
-        (+activity--poll t)
-        (+activity--refresh)
-        (+activity--schedule))
+        (add-function :after after-focus-change-function #'+activity--sync-frame-visibility)
+        (add-hook 'after-make-frame-functions #'+activity--sync-frame-visibility)
+        (dolist (command +activity--frame-visibility-commands)
+          (unless (advice-member-p #'+activity--sync-frame-visibility command)
+            (advice-add command :after #'+activity--sync-frame-visibility)))
+        (+activity--sync-frame-visibility))
+    (remove-function after-focus-change-function #'+activity--sync-frame-visibility)
+    (remove-hook 'after-make-frame-functions #'+activity--sync-frame-visibility)
+    (dolist (command +activity--frame-visibility-commands)
+      (advice-remove command #'+activity--sync-frame-visibility))
     (when (timerp +activity--timer)
       (cancel-timer +activity--timer))
     (setq +activity--timer nil)
@@ -486,19 +538,11 @@ Emacs itself holds no start time for a process.")
 (defvar-local +activity-board--detail-buffer nil
   "Temporary process details buffer owned by this Activity board.")
 
-(defvar-local +activity-board--state nil
-  "ETAF ref holding this frame's Activity page snapshot.")
-
-(defvar-local +activity-board--entries nil
-  "Host reference to task or process mapping for ETAF row actions.")
-
-(defun +activity-board--selected-entry ()
-  "Return the selected ETAF row entry, or the classic row's entry."
-  (or (and +activity-board--state
-           (etaf-runtime-for-buffer (current-buffer))
-           (gethash (etaf-focused-host-ref) +activity-board--entries))
-      (get-text-property (point) '+activity-process)
-      (get-text-property (point) '+activity-handle)))
+(defun +activity-board--selected-entry (&optional position)
+  "Return the task or process at POSITION, defaulting to point."
+  (let ((position (or position (point))))
+    (or (get-text-property position '+activity-process)
+        (get-text-property position '+activity-handle))))
 
 (defun +activity--elapsed-string (since)
   "Return SINCE formatted as an elapsed time, or a dash when unknown."
@@ -729,18 +773,9 @@ Killing only a remote task's relay could leave its target-side work running."
      (+activity-board--process-at-point))))
 
 (defun +activity-board/help ()
-  "Say which keys this board takes, instead of a read-only error.
-Every board here is read-only, so an unbound letter would otherwise reach
-`self-insert-command' and report that the buffer cannot be edited, which
-says nothing about what to press instead."
+  "Describe the Activity board's navigation and task commands."
   (interactive)
-  (message "%s" (if +activity-board--state
-                    "j/k move  RET open  d details  x stop  i cancel/interrupt  X cancel/kill  g refresh  / filter  t timers  q close"
-                  (substitute-command-keys "\\<+activity-board-mode-map>\
-j/k move  \\[aaron-ui-board-activate] open  \\[+activity-board/describe] details  \
-\\[+activity-board/stop] stop  \\[+activity-board/interrupt] cancel/interrupt  \
-\\[+activity-board/kill] cancel/kill  \\[aaron-ui-board-refresh] refresh  \
-\\[+activity-board/filter] filter  \\[describe-mode] help"))))
+  (message "j/k move  RET open  d details  x stop  i interrupt  X kill  g refresh  / filter  t timers  q close"))
 
 (defun +activity-board/copy-command ()
   "Copy the current row's command line to the kill ring."
@@ -860,8 +895,7 @@ board left open on a fast interval is a background cost of its own."
     (message "Activity board auto refresh every %.1fs"
              +activity-board-refresh-interval))
   (force-mode-line-update)
-  (when +activity-board--state
-    (+activity-board/refresh)))
+  (+activity-board/refresh))
 
 (defun +activity-board--cleanup ()
   "Release this board's timer and details buffer when it goes away."
@@ -1031,8 +1065,8 @@ Reads `timer-list' and `timer-idle-list' only, the same state
          :title label))
       (aaron-ui-board-insert-empty "T opens the built-in timer list"))))
 
-(defun +activity-board--classic-refresh ()
-  "Redraw the activity board."
+(defun +activity-board--classic-refresh (&optional header)
+  "Redraw the activity board, inserting HEADER first when supplied."
   (interactive)
   (+activity--refresh)
   (let* ((inhibit-read-only t)
@@ -1052,6 +1086,7 @@ Reads `timer-list' and `timer-idle-list' only, the same state
             (setcdr cell (cons process (cdr cell)))))))
     (aaron-ui-board-render
      (lambda ()
+       (when header (funcall header))
        (aaron-ui-board-insert-page-header
         "Activity" :icon 'process
         :subtitle (if (> +activity--count 0)
@@ -1147,162 +1182,20 @@ Reads `timer-list' and `timer-idle-list' only, the same state
                 "View: g refresh  a auto  / filter  t timers\n"
                 "Native: P processes  T timers  H threads  O proced  M memory"))))))
 
-(defun +activity-board--snapshot ()
-  "Collect one Activity page snapshot without opening external managers."
-  (let* ((task-processes (+activity--owned-task-processes))
-         (activities (+activity--activities))
-         (queued (+activity--native-comp-queue-length))
-         (process-groups (list (cons 'task nil) (cons 'service nil)
-                               (cons 'connection nil)))
-         (entries (make-hash-table :test #'eq))
-         (total 0)
-         sections)
-    (dolist (process (process-list))
-      (when (process-live-p process)
-        (cl-incf total)
-        (when (+activity-board--matches-p
-               (+activity--process-label process)
-               (+activity--process-detail process))
-          (push process
-                (alist-get (+activity-process-kind process task-processes)
-                           process-groups)))))
-    (unless (zerop (hash-table-count +activity--provider-errors))
-      (let (rows)
-        (maphash
-         (lambda (key description)
-           (push (list :ref (intern (format "activity-provider-%s" (sxhash-equal key)))
-                       :kind 'error :badge "ERROR"
-                       :icon (aaron-ui-board-icon 'health)
-                       :title (format "%s provider: %s"
-                                      (capitalize (symbol-name (car key)))
-                                      (+activity--provider-name (cdr key)))
-                       :detail description)
-                 rows))
-         +activity--provider-errors)
-        (push (list :key 'providers :title "Provider problems"
-                    :rows (nreverse rows)) sections)))
-    (when (or activities (> queued 0))
-      (let (rows)
-        (dolist (activity activities)
-          (let ((ref (intern
-                      (format "activity-handle-%x"
-                              (sxhash-equal
-                               (list (+activity-kind activity)
-                                     (+activity-label activity)
-                                     (+activity-started-at activity)))))))
-            (puthash ref activity entries)
-            (push (list :ref ref :kind (+activity-kind activity)
-                        :icon (aaron-ui-board-icon 'clock)
-                        :badge (symbol-name (+activity-kind activity))
-                        :title (+activity-label activity)
-                        :meta (+activity--elapsed-string
-                               (+activity-started-at activity))
-                        :detail (+activity-detail activity))
-                  rows)))
-        (when (> queued 0)
-          (push (list :ref 'activity-native-queue :kind 'task
-                      :icon (aaron-ui-board-icon 'compile)
-                      :badge "queued" :title "Native compilation queue"
-                      :meta (format "%d file(s)" queued))
-                rows))
-        (push (list :key 'in-flight :title "In flight (no process)"
-                    :rows (nreverse rows)) sections)))
-    (dolist (group '((task . "Tasks") (service . "Services")
-                     (connection . "Connections")))
-      (let (rows)
-        (dolist (process (nreverse (alist-get (car group) process-groups)))
-          (let ((ref (intern (format "activity-process-%s"
-                                     (process-name process)))))
-            (puthash ref process entries)
-            (push (list :ref ref :kind (car group)
-                        :icon (aaron-ui-board-icon
-                               (pcase (car group)
-                                 ('task 'compile)
-                                 ('connection 'server)
-                                 (_ 'process)))
-                        :badge (symbol-name (process-status process))
-                        :title (+activity--process-label process)
-                        :meta (+activity--process-elapsed process)
-                        :detail (+activity--process-detail process))
-                  rows)))
-        (push (list :key (car group) :title (cdr group)
-                    :rows (nreverse rows)) sections)))
-    (when +activity-board--show-timers
-      (let ((index 0)
-            rows)
-        (dolist (timer (+activity--timer-rows))
-          (when (+activity-board--matches-p (car timer))
-            (push (list :ref (intern (format "activity-timer-%d"
-                                             (cl-incf index)))
-                        :kind 'timer :icon (aaron-ui-board-icon 'clock)
-                        :badge "timer"
-                        :title (car timer) :meta (cadr timer))
-                  rows)))
-        (push (list :key 'timers :title "Emacs timers"
-                    :rows (nreverse rows)) sections)))
-    (setq-local +activity-board--entries entries)
-    (list :summary (if (> +activity--count 0)
-                       (format "%d task(s) running · %d process(es) total"
-                               +activity--count total)
-                     (format "Nothing running · %d process(es) total" total))
-          :stats (delq nil
-                       (list (cons (format "%d tasks" +activity--count)
-                                   (if (> +activity--count 0) 'success 'muted))
-                             (cons (format "%d services"
-                                           (length (alist-get 'service
-                                                             process-groups)))
-                                   'info)
-                             (cons (format "%d connections"
-                                           (length (alist-get 'connection
-                                                             process-groups)))
-                                   'info)
-                             (when +activity-board--filter
-                               (cons (format "filter: %s"
-                                             +activity-board--filter)
-                                     'warning))
-                             (when +activity-board--auto-timer
-                               (cons "auto" 'warning))))
-          :sections (nreverse sections)
-          :auto (timerp +activity-board--auto-timer)
-          :timers +activity-board--show-timers
-          :filter +activity-board--filter
-          :native-links
-          (+activity-board--available-links +activity-board-native-links)
-          :config-links
-          (+activity-board--available-links +activity-board-config-links))))
-
-(defun +activity-board--activate-row (row)
-  "Open the task or process represented by ROW."
-  (let ((entry (gethash (plist-get row :ref) +activity-board--entries)))
-    (cond ((processp entry) (+activity-board--show-process entry))
-          ((+activity-p entry)
-           (cond ((+activity-visit entry)
-                  (+activity-board--return-to-parent)
-                  (funcall (+activity-visit entry)))
-                 ((buffer-live-p (+activity-buffer entry))
-                  (+activity-board--return-to-parent)
-                  (pop-to-buffer (+activity-buffer entry)))
-                 (t (user-error "%s has no buffer"
-                                (+activity-label entry)))))
-          (t (message "%s" (or (plist-get row :detail)
-                               (plist-get row :title)))))))
-
 (defun +activity-board/refresh ()
-  "Refresh the ETAF Activity page or a legacy board buffer."
+  "Refresh the Activity board and any shared monitor header."
   (interactive)
-  (if (not +activity-board--state)
-      (+activity-board--classic-refresh)
-    (+activity--refresh)
-    (etaf-set-value +activity-board--state
-                    (+activity-board--snapshot))))
+  (if (derived-mode-p '+performance-watch-mode)
+      (+performance/watch-refresh)
+    (+activity-board--classic-refresh)))
 
 (defvar-keymap +activity-board-keys-mode-map
-  :doc "Activity shortcuts layered over ETAF's focus and activation."
-  "j" #'etaf-focus-next
-  "n" #'etaf-focus-next
-  "k" #'etaf-focus-previous
-  "p" #'etaf-focus-previous
-  "RET" #'etaf-activate
+  :doc "Activity board navigation and task shortcuts."
+  "j" #'aaron-ui-board-next-button
+  "n" #'aaron-ui-board-next-button
+  "k" #'aaron-ui-board-previous-button
+  "p" #'aaron-ui-board-previous-button
+  "RET" #'aaron-ui-board-activate
   "x" #'+activity-board/stop
   "i" #'+activity-board/interrupt
   "X" #'+activity-board/kill
@@ -1330,7 +1223,7 @@ Reads `timer-list' and `timer-idle-list' only, the same state
   "<remap> <self-insert-command>" #'+activity-board/help)
 
 (define-minor-mode +activity-board-keys-mode
-  "Keep the Activity board's shortcuts on its ETAF page."
+  "Keep the Activity board's shortcuts in the shared monitor."
   :lighter " Activity"
   :keymap +activity-board-keys-mode-map
   (when (and +activity-board-keys-mode (fboundp 'evil-local-mode))

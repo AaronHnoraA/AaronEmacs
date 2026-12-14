@@ -1,7 +1,7 @@
 ;;; tools/agent/ui.el --- Shared agent page presentation -*- lexical-binding: t; -*-
 
 ;;; Code:
-(require 'aaron-ui-etaf)
+(require 'aaron-ui)
 (require 'face-remap)
 (require 'subr-x)
 
@@ -52,31 +52,6 @@
     (if (numberp amount)
         (format "%s %.2f" (or (plist-get usage :currency) "USD") amount)
       "—")))
-
-(etaf-define-component +agent-ui-metric (&key label value)
-  "One metric with the standard ETAF typography and an Aaron surface."
-  :setup
-  (etaf-theme-provide
-   (etaf-computed
-    (lambda ()
-      (plist-put (copy-sequence (etaf-value (aaron-ui-etaf-theme-ref)))
-                 :bgcolor (aaron-ui-color 'bg-elevated)))))
-  :view
-  (column :flex-grow 1 :flex-basis '(% 30) :min-width '(ch 14)
-          :padding '((lh 0.5) (ch 2)) :bgcolor (aaron-ui-color 'bg-elevated)
-    (etaf-statistic :label label :value value)))
-
-(etaf-define-component +agent-ui-context (&key usage)
-  "Display a bounded context meter only when capacity was actually reported."
-  :render
-  (let ((used (plist-get usage :context-used)) (size (plist-get usage :context-size)))
-    (if (and (numberp used) (>= used 0) (numberp size) (> size 0))
-        (etaf-view
-         (etaf-progress :value (min used size) :max size
-                        :label (format "Context · %s / %s" (+agent-ui-count used) (+agent-ui-count size))
-                        :variant (cond ((>= (/ (float used) size) 0.9) 'danger)
-                                       ((>= (/ (float used) size) 0.7) 'warning) (t 'info))))
-      (etaf-view (etaf-label :text "Context · not reported" :variant 'muted)))))
 
 (defun +agent-ui-table-init ()
   "Give a native agent table breathing room while keeping its native keys."

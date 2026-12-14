@@ -418,7 +418,7 @@ The pickers here and in the Portal popup offer exactly these.")
 (config-defvar +agent-shell-fetch-remote-images nil
   "Whether remote images in agent replies can be downloaded.
 When nil, an HTTP or HTTPS image opens as a browser link.  When non-nil,
-ETAF downloads the image when the reader opens it inline."
+The graphical reader can request the image when opening it inline."
   :type 'boolean)
 
 (defun +agent-shell-render-markdown (&rest args)
@@ -938,7 +938,7 @@ it (C65)."
         (+agent-acp-adopt buffer :agent agent :origin 'manual
                           :root noema-root))
       (+agent-view-embed buffer window)
-      (+agent-gpu-chat-focus 'composer)
+      (+agent-view-focus-input)
       buffer)))
 
 ;; H-t (Option-T) is to agents what Cmd-T (`terminal-switcher') is to terminals

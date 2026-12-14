@@ -106,7 +106,7 @@ Beside a document, `H-t` (`agent-panel`) is the collaboration panel: comments
 as tasks, the Project's Pi and the topology (agent-management C75); a send that
 names a place of a document becomes a task there (C76), and open comments are
 Agenda tasks (C77).
-The daily front door is `agent-manager` (`H-A`, `SPC a a`), an Aaron ETAF
+The daily front door is `agent-manager` (`H-A`, `SPC a a`), a Flutter
 float over the shared registry; closing its view must never end execution.
 Sessions and Inbox preview the real chat; Usage uses the same selection for
 reported metrics without a chat preview. Agent page presentation belongs in
@@ -561,26 +561,15 @@ document the workflow in `docs/`.
 
 Yi's application layers and implementation order are in
 `docs/architecture.md` under “Yi 的应用架构”.
-For new Emacs-owned interactive surfaces, use ETAF Views and Runtime state,
-ETAF UI's public Components, and the Aaron palette through
-`aaron-ui-etaf-provide-theme`. Use `aaron-ui-float-show-view` for small contextual
-ETAF panels and `aaron-ui-float-show` for ordinary buffers;
-full-page boards remain ordinary buffers or frames unless their own design
-calls for a different presentation. Keep native Customize as the editor for
-registered Config settings. ETAF document panels may read repository Markdown;
-Transient remains the command-menu surface. Existing simple
-read-only reports may keep `aaron-ui-board`. The contracts and entry points are
-in `docs/design/elegant-ui.md` and `docs/guide/settings-cookbook.md`.
-
-Mount ordinary ETAF Views with `etaf-mount`. Request EGFX where the
-application benefits from GPU drawing via `aaron-ui-etaf-mount-graphics`.
-Use ETAF Doc or SVG for static content, the Emacs Native Canvas for external
-pixel output, and Portal.el for existing Web and native views. Keep domain
-state, commands, and async I/O in the owning module. Use real buffers for
-editing and keep updates event-driven with bounded viewports.
-Start new applications from `templates/emacs-ui/`. Verify the active renderer,
-macOS Retina, multiple windows, CJK input, and long sessions before replacing
-an existing interface.
+Use Flutter/Dart for complex GUI surfaces and `aaron-ui-flutter-open` for their
+host. Use Aaron palette values and the shared `aaron-ui-float-show` child-frame
+host. Keep native Customize, Transient, and reports that use `aaron-ui-board`.
+Use real buffers for editing. Use Emacs Native Canvas for external pixels and
+Portal.el for existing Web and native views. Keep state, commands and async I/O
+in the owning module. Publish bounded updates while views are visible.
+See `docs/design/elegant-ui.md` and `templates/emacs-ui/`.
+Verify the active renderer, macOS Retina, multiple windows, CJK input, and
+long sessions before replacing an existing interface.
 
 ## Performance Diagnostics
 

@@ -1,7 +1,7 @@
 ;;; aaron-ui-float.el --- Floating Aaron UI surfaces -*- lexical-binding: t; -*-
 
 ;;; Commentary:
-;; A child-frame host for ordinary buffers and ETAF Views.  The host owns only
+;; A child-frame host for Emacs buffers.  The host owns only
 ;; display, chrome and focus; callers own the content and decide whether close
 ;; kills their buffer.  Hidden surfaces keep their content and session alive.
 
@@ -10,8 +10,6 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'aaron-ui)
-
-(defvar etaf-pip-frame-backend)
 
 (cl-defstruct (aaron-ui-float--panel (:constructor aaron-ui-float--make))
   buffer frame parent key title width height owned kill-on-close on-close
@@ -29,10 +27,10 @@
     (define-key map (kbd "M-w") #'aaron-ui-float-hide)
     (define-key map (kbd "C-c C-=") #'aaron-ui-float-toggle-size)
     map)
-  "Keys for ETAF Views owned by the floating host.")
+  "Keys for buffers owned by the floating host.")
 
 (define-minor-mode aaron-ui-float-view-mode
-  "Provide close and hide keys in an Aaron UI ETAF floating View."
+  "Provide close and hide keys in an Aaron UI floating buffer."
   :init-value nil :lighter nil :keymap aaron-ui-float-view-mode-map)
 
 (defun aaron-ui-float-live-p (panel)
@@ -75,35 +73,68 @@
        (not (eq (frame-parameter nil 'minibuffer) 'only))))
 
 (defun aaron-ui-float--park-frame (panel)
-  "Return PANEL's graphical child frame to ETAF's shared pool."
+  "Hide PANEL's child frame and keep it available on its parent."
   (when-let* ((frame (aaron-ui-float--panel-frame panel))
               ((frame-live-p frame)))
-    (let ((parent (aaron-ui-float--panel-parent panel)))
-      (when (eq frame (selected-frame))
-        (aaron-ui-float--focus-parent panel))
-      (when (funcall (plist-get etaf-pip-frame-backend :park) frame parent nil)
-        (let ((window (frame-root-window frame)))
-          (set-window-prev-buffers window nil)
-          (set-window-next-buffers window nil))))
+    (when (eq frame (selected-frame))
+      (aaron-ui-float--focus-parent panel))
+    (make-frame-invisible frame t)
+    ;; Cocoa still queries the view after hiding it. Leave it attached to a
+    ;; live buffer until the next panel takes the frame.
+    (let ((window (frame-root-window frame))
+          (buffer (get-buffer-create " *Aaron floating frame*")))
+      (with-current-buffer buffer
+        (setq-local mode-line-format nil header-line-format nil
+                    tab-line-format nil cursor-type nil))
+      (set-window-dedicated-p window nil)
+      (set-window-buffer window buffer)
+      (set-window-hscroll window 0)
+      (set-window-prev-buffers window nil)
+      (set-window-next-buffers window nil))
+    (modify-frame-parameters frame '((no-accept-focus . t) (aaron-ui-float-parked . t)))
     (setf (aaron-ui-float--panel-frame panel) nil)))
 
+(defun aaron-ui-float--acquire-frame (parent width height left top)
+  "Return a hidden child frame of PARENT at LEFT and TOP with pixel dimensions."
+  (let ((frame (cl-find-if (lambda (candidate)
+                             (and (eq (frame-parent candidate) parent)
+                                  (frame-parameter candidate 'aaron-ui-float-parked)))
+                           (frame-list)))
+        (colors `((background-color . ,(aaron-ui-color 'bg-base))
+                  (foreground-color . ,(aaron-ui-color 'fg-main)))))
+    (if frame
+        (modify-frame-parameters frame (cons '(aaron-ui-float-parked . nil) colors))
+      (setq frame
+            (make-frame
+             (append
+              `((parent-frame . ,parent) (minibuffer . nil) (visibility . nil)
+                (width . (text-pixels . ,width)) (height . (text-pixels . ,height))
+                (left . ,left) (top . ,top)
+                (undecorated . t) (tab-bar-lines . 0) (tool-bar-lines . 0)
+                (menu-bar-lines . 0) (vertical-scroll-bars . nil) (horizontal-scroll-bars . nil)
+                (left-fringe . 0) (right-fringe . 0) (border-width . 0)
+                (internal-border-width . 1) (child-frame-border-width . 1) (line-spacing . 0)
+                (drag-with-header-line . t) (drag-internal-border . t)
+                (top-visible . 24) (snap-width . 12) (z-group . above) (no-other-frame . t))
+              colors))))
+    ;; Cocoa can change the text size while applying the child frame's font.
+    (unless (and (= (frame-text-width frame) width) (= (frame-text-height frame) height))
+      (set-frame-size frame width height t))
+    (unless (equal (frame-position frame) (cons left top))
+      (set-frame-position frame left top))
+    frame))
+
 (defun aaron-ui-float--show-frame (panel parent width height)
-  "Show PANEL with the shared ETAF child-frame host on PARENT."
-  (require 'etaf-posframe)
+  "Show PANEL in a native child frame on PARENT."
   (let ((frame (aaron-ui-float-panel-frame panel))
         (buffer (aaron-ui-float--panel-buffer panel)))
     (unless frame
       (let* ((pixel-width (* width (frame-char-width parent)))
              (pixel-height (* height (frame-char-height parent)))
              (position (aaron-ui-float--panel-position panel))
-             (geo (list :frame-px-w pixel-width :frame-px-h pixel-height
-                        :left (or (car-safe position)
-                                  (max 0 (/ (- (frame-pixel-width parent) pixel-width) 2)))
-                        :top (or (cdr-safe position)
-                                 (max 0 (/ (- (frame-pixel-height parent) pixel-height) 2))))))
-        (setq frame (funcall (plist-get etaf-pip-frame-backend :acquire)
-                             parent geo (aaron-ui-color 'bg-base) (aaron-ui-color 'fg-main)))
-        (unless (frame-live-p frame) (error "ETAF did not return a live child frame"))
+             (left (or (car-safe position) (max 0 (/ (- (frame-pixel-width parent) pixel-width) 2))))
+             (top (or (cdr-safe position) (max 0 (/ (- (frame-pixel-height parent) pixel-height) 2)))))
+        (setq frame (aaron-ui-float--acquire-frame parent pixel-width pixel-height left top))
         (setf (aaron-ui-float--panel-frame panel) frame
               (aaron-ui-float--panel-parent panel) parent)
         (let ((window (frame-root-window frame)))
@@ -118,13 +149,11 @@
           (set-window-point window (with-current-buffer buffer (point)))))
       (set-frame-parameter frame 'no-accept-focus (not (aaron-ui-float--panel-focusable panel)))
       (set-frame-parameter frame 'cursor-type (unless (aaron-ui-float--panel-owned panel) 'bar))
-      (funcall (plist-get etaf-pip-frame-backend :paint-border)
-               frame (aaron-ui-color 'border-subtle)))
+      (set-face-background (if (facep 'child-frame-border) 'child-frame-border 'internal-border)
+                           (aaron-ui-color 'border-subtle) frame))
     (unless (frame-visible-p frame) (make-frame-visible frame))
-    (aaron-ui-float--refit panel)
     (when (aaron-ui-float--panel-focusable panel)
-      (select-frame frame)
-      (funcall (plist-get etaf-pip-frame-backend :focus) frame))
+      (select-frame-set-input-focus frame))
     frame))
 
 (defun aaron-ui-float--dimension (value parent axis)
@@ -134,7 +163,8 @@
     (max 4 (min (- maximum 2)
                 (cond ((numberp value) (truncate value))
                       ((and (consp value) (eq (car value) 'fraction))
-                       (truncate (* maximum (cadr value))))
+                       (truncate (min (* maximum (cadr value))
+                                      (or (caddr value) maximum))))
                       (t (truncate (* maximum
                                       (if (eq axis 'width) 0.65 0.55)))))))))
 
@@ -200,10 +230,7 @@
   "Restore input focus after PANEL loses visibility."
   (let ((parent (aaron-ui-float--panel-parent panel)))
     (when (frame-live-p parent)
-      (funcall (or (and (boundp 'etaf-pip-frame-backend)
-                        (plist-get etaf-pip-frame-backend :focus))
-                   #'select-frame-set-input-focus)
-               parent))))
+      (select-frame-set-input-focus parent))))
 
 (defun aaron-ui-float-content-window (panel)
   "Return the window showing PANEL's own content, independent of focus."
@@ -221,8 +248,7 @@
 
 (defun aaron-ui-float-clear-preview (panel)
   "Remove PANEL's temporary preview window, leaving its buffer alive."
-  (when (and (aaron-ui-float-live-p panel) (aaron-ui-float--discard-preview panel))
-    (aaron-ui-float--refit panel)))
+  (when (aaron-ui-float-live-p panel) (aaron-ui-float--discard-preview panel)))
 
 (defun aaron-ui-float-preview-window (panel)
   "Return PANEL's preview window when it is live."
@@ -249,7 +275,6 @@ is the preview window's dismissal command.  No buffer is owned or copied."
     (set-window-parameter window 'aaron-ui-preview-hide-function on-hide)
     (set-window-parameter window 'no-delete-other-windows t)
     (unless (eq (window-buffer window) buffer) (set-window-buffer window buffer))
-    (unless (window-live-p existing) (aaron-ui-float--refit panel))
     window))
 
 (defun aaron-ui-float-hide (&optional panel)
@@ -290,12 +315,14 @@ is the preview window's dismissal command.  No buffer is owned or copied."
               (aaron-ui-float--panel-parent panel) nil
               (aaron-ui-float--panel-preview-window panel) nil)
         (aaron-ui-float-close panel t)
-        (when (and (aaron-ui-float--panel-owned panel) (buffer-live-p buffer))
+        (when (and (or (aaron-ui-float--panel-owned panel)
+                       (aaron-ui-float--panel-kill-on-close panel))
+                   (buffer-live-p buffer))
           (kill-buffer buffer))))))
 
 (defun aaron-ui-float-close (&optional panel no-kill)
   "Close PANEL; with NO-KILL leave its buffer alone.
-An owned ETAF View is unmounted.  A caller's buffer is killed only when its
+A caller's buffer is killed only when its
 `:kill-on-close' option was supplied."
   (interactive)
   (let ((panel (or panel aaron-ui-float--current)))
@@ -311,8 +338,6 @@ An owned ETAF View is unmounted.  A caller's buffer is killed only when its
           (aaron-ui-float--discard-preview panel)
           (setq aaron-ui-float--panels (delq panel aaron-ui-float--panels))
           (unless aaron-ui-float--panels
-            (remove-hook 'window-size-change-functions
-                         #'aaron-ui-float--window-size-changed)
             (remove-hook 'delete-frame-functions #'aaron-ui-float--delete-frame))
           (with-current-buffer buffer
             (remove-hook 'kill-buffer-hook #'aaron-ui-float--release-buffer t)
@@ -323,10 +348,6 @@ An owned ETAF View is unmounted.  A caller's buffer is killed only when its
                   (setq-local header-line-format (cdr header))
                 (kill-local-variable 'header-line-format)))
             (kill-local-variable 'aaron-ui-float--current))
-          (when (and (aaron-ui-float--panel-owned panel)
-                     (fboundp 'etaf-runtime-for-buffer))
-            (when-let* ((runtime (etaf-runtime-for-buffer buffer)))
-              (ignore-errors (etaf-unmount runtime))))
           ;; Release EGFX before making its frame available to another View.
           (aaron-ui-float--park-frame panel)
           (when-let* ((callback (aaron-ui-float--panel-on-close panel)))
@@ -344,52 +365,28 @@ An owned ETAF View is unmounted.  A caller's buffer is killed only when its
     (when (and frame (frame-live-p parent))
       (if (aaron-ui-float--panel-expanded panel)
           (let ((size (aaron-ui-float--panel-normal-size panel)))
-            (set-frame-size frame (car size) (cdr size))
+            (set-frame-size frame (car size) (cdr size) t)
             (setf (aaron-ui-float--panel-expanded panel) nil))
         (setf (aaron-ui-float--panel-normal-size panel)
-              (cons (frame-width frame) (frame-height frame))
+              (cons (frame-text-width frame) (frame-text-height frame))
               (aaron-ui-float--panel-expanded panel) t)
         (set-frame-size frame
-                        (max 4 (truncate (* (frame-width parent) 0.88)))
-                        (max 4 (truncate (* (frame-height parent) 0.84)))))
+                        (truncate (* (frame-text-width parent) 0.88))
+                        (truncate (* (frame-text-height parent) 0.84))
+                        t))
       (set-frame-position
        frame
-       (+ (car (frame-position parent))
-          (max 0 (/ (- (frame-pixel-width parent)
-                       (frame-pixel-width frame)) 2)))
-       (+ (cdr (frame-position parent))
-          (max 0 (/ (- (frame-pixel-height parent)
-                       (frame-pixel-height frame)) 2))))
-      (aaron-ui-float--refit panel)
+       (max 0 (/ (- (frame-pixel-width parent) (frame-pixel-width frame)) 2))
+       (max 0 (/ (- (frame-pixel-height parent) (frame-pixel-height frame)) 2)))
       t)))
-
-(defun aaron-ui-float--refit (panel)
-  "Reflow an ETAF View hosted by PANEL after a frame resize."
-  (when (and (aaron-ui-float-live-p panel)
-             (aaron-ui-float--panel-owned panel)
-             (fboundp 'etaf-runtime-for-buffer))
-    (when-let* ((window (aaron-ui-float-content-window panel))
-                (runtime (etaf-runtime-for-buffer
-                          (aaron-ui-float--panel-buffer panel))))
-      (condition-case err
-          (etaf-runtime-refit runtime
-                              (window-body-width window t)
-                              (window-body-height window))
-        (error (message "Aaron float View refit: %s"
-                        (error-message-string err)))))))
-
-(defun aaron-ui-float--window-size-changed (frame)
-  "Reflow ETAF panels when FRAME changes size."
-  (dolist (panel (copy-sequence aaron-ui-float--panels))
-    (when (eq frame (aaron-ui-float-panel-frame panel))
-      (aaron-ui-float--refit panel))))
 
 (defun aaron-ui-float-show (buffer &rest options)
   "Display ordinary BUFFER in an Aaron UI child frame.
 OPTIONS: :key, :title, :width, :height, :actions (label . function),
 :green-left and :green-right override the green light's mouse actions;
 :kill-on-close, :on-close, :on-hide, :owned.  Width and height are character
-counts or (fraction N).  :position gives a parent-relative pixel pair.
+counts or (fraction N [MAX]), with MAX in parent character units.
+:position gives a parent-relative pixel pair.
 :focusable and :chrome default to t.  :fringe-width is in pixels.
 Return a panel; hidden panels can be shown again.
 This GUI-only API does not change the parent frame's window layout."
@@ -446,8 +443,6 @@ This GUI-only API does not change the parent frame's window layout."
         (add-hook 'kill-buffer-hook #'aaron-ui-float--release-buffer nil t)
         (add-hook 'change-major-mode-hook #'aaron-ui-float--release-buffer nil t))
       (unless aaron-ui-float--panels
-        (add-hook 'window-size-change-functions
-                  #'aaron-ui-float--window-size-changed)
         (add-hook 'delete-frame-functions #'aaron-ui-float--delete-frame))
       (push panel aaron-ui-float--panels))
     (when (aaron-ui-float-visible-p panel)
@@ -476,32 +471,6 @@ This GUI-only API does not change the parent frame's window layout."
       ((error quit)
        (aaron-ui-float-close panel t)
        (signal (car err) (cdr err))))))
-
-(defun aaron-ui-float-show-view (view &rest options)
-  "Mount ETAF VIEW and show it through the same Aaron UI host.
-The host owns the generated buffer and unmounts the Runtime on close."
-  (require 'aaron-ui-etaf)
-  (let* ((parent (aaron-ui-float--parent (selected-frame)))
-         (width (aaron-ui-float--dimension (plist-get options :width)
-                                            parent 'width))
-         (height (aaron-ui-float--dimension (plist-get options :height)
-                                             parent 'height))
-         (buffer (generate-new-buffer " *Aaron UI View*"))
-         panel)
-    (unwind-protect
-        (progn
-          (aaron-ui-etaf-mount-graphics
-           buffer view (list :viewport-width (* width (frame-char-width parent))
-                             :viewport-height height))
-          (setq panel (apply #'aaron-ui-float-show buffer
-                             :owned t :width width :height height options)))
-      (unless panel
-        (when (buffer-live-p buffer)
-          ;; The View was never published.  An application kill query cannot
-          ;; take ownership of this abandoned allocation.
-          (with-current-buffer buffer
-            (let ((kill-buffer-query-functions nil))
-              (kill-buffer buffer))))))))
 
 (provide 'aaron-ui-float)
 ;;; aaron-ui-float.el ends here

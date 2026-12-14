@@ -1,0 +1,87 @@
+#!/bin/bash
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+flutter=${FLUTTER:-flutter}
+output="$root/var/emacs-flutter/aaron-panels"
+mkdir -p "$output"
+stage=$(mktemp -d "$output/build.XXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+
+"$flutter" --version --machine > "$stage/flutter.json"
+python3 - "$stage/flutter.json" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+sdk = json.loads(Path(sys.argv[1]).read_text())
+if sdk["frameworkVersion"] != "3.50.3" or sdk["engineRevision"] != "95122026668d749d712dbdb069255e7385e5029f":
+    raise SystemExit("The Aaron panels require Flutter 3.50.3 with the pinned Engine revision.")
+PY
+
+cd "$root/lisp/core/aaron-ui/flutter"
+"$flutter" build bundle --debug --asset-dir="$stage/assets"
+if [[ $(uname -s) == Darwin && $(uname -m) == arm64 ]]; then
+  engine=95122026668d749d712dbdb069255e7385e5029f
+  cache="$output/release-cache/$engine"
+  bundle="$root/var/emacs-flutter/backend-bundle"
+  header="$bundle/FlutterEmbedder.framework/Headers"
+  mkdir -p "$cache" "$bundle"
+
+  fetch_artifact() {
+    local artifact=$1 checksum=$2 archive="$cache/${1##*/}"
+    if [[ ! -r "$archive" ]] || ! printf '%s  %s\n' "$checksum" "$archive" | shasum -a 256 -c --status; then
+      curl -fsSL --retry 2 "https://storage.googleapis.com/flutter_infra_release/flutter/$engine/$artifact" \
+        -o "$stage/artifact.zip"
+      printf '%s  %s\n' "$checksum" "$stage/artifact.zip" | shasum -a 256 -c --status
+      mv -f "$stage/artifact.zip" "$archive"
+    fi
+  }
+
+  fetch_artifact flutter_patched_sdk_product.zip 64acc38a1b2d36941fae09b63d38a99dbc4d32dc9d95ab3a651efcc1b1d46289
+  fetch_artifact darwin-x64-release/gen_snapshot.zip c61afcbb358a40c4b49d1e56f8e30b4e9593b56a691d9ce181df5326712f4615
+  fetch_artifact darwin-x64-release/FlutterMacOS.framework.zip 5b4d32ce5e43cb4c7ba89c4bc8a761cf461682082770172f4b4ebfefa717f439
+  if [[ ! -r "$header/FlutterEmbedder.h" ]]; then
+    fetch_artifact darwin-x64/FlutterEmbedder.framework.zip d215c5d1a6fc6c740d6e8a92d078b848f8621d022fd48f69235655cba455db9a
+    mkdir -p "$stage/FlutterEmbedder.framework"
+    ditto -x -k "$cache/FlutterEmbedder.framework.zip" "$stage/FlutterEmbedder.framework"
+    header="$stage/FlutterEmbedder.framework/Headers"
+  fi
+  mkdir -p "$stage/product" "$stage/snapshot" "$stage/FlutterMacOS.framework"
+  ditto -x -k "$cache/flutter_patched_sdk_product.zip" "$stage/product"
+  ditto -x -k "$cache/gen_snapshot.zip" "$stage/snapshot"
+  ditto -x -k "$cache/FlutterMacOS.framework.zip" "$stage"
+  ditto -x -k "$stage/FlutterMacOS.framework.zip" "$stage/FlutterMacOS.framework"
+
+  flutter_root=$(python3 - "$flutter" <<'PY'
+from pathlib import Path
+import shutil
+import sys
+
+print(Path(shutil.which(sys.argv[1])).resolve().parent.parent)
+PY
+)
+  dart="$flutter_root/bin/cache/dart-sdk"
+  "$dart/bin/dartaotruntime" "$dart/bin/snapshots/frontend_server_aot.dart.snapshot" \
+    --sdk-root "$stage/product/flutter_patched_sdk_product/" --target=flutter --aot --tfa \
+    -Ddart.vm.product=true --packages "$PWD/.dart_tool/package_config.json" \
+    --output-dill "$stage/panels.dill" "$PWD/lib/main.dart"
+  "$stage/snapshot/gen_snapshot_arm64" --deterministic --snapshot_kind=app-aot-elf \
+    --elf="$stage/app_elf_snapshot.so" "$stage/panels.dill"
+  xcrun clang -arch arm64 -O2 -Wall -Wextra -Werror -Wno-deprecated-declarations \
+    -DEMACS_FLUTTER_AOT -I "$header" -fobjc-arc -Wl,-rpath,@loader_path \
+    -framework CoreFoundation -framework Foundation -framework Metal \
+    "$root/site-lisp/emacs-flutter/native/emacs-flutter-host.m" -o "$stage/emacs-flutter-host-aot"
+
+  if [[ -e "$bundle/FlutterMacOS.framework" ]]; then
+    cmp "$stage/FlutterMacOS.framework/FlutterMacOS" "$bundle/FlutterMacOS.framework/FlutterMacOS"
+  else
+    mv "$stage/FlutterMacOS.framework" "$bundle/FlutterMacOS.framework"
+  fi
+  mv -f "$stage/emacs-flutter-host-aot" "$bundle/emacs-flutter-host-aot"
+fi
+mkdir -p "$output/assets"
+ditto "$stage/assets" "$output/assets"
+if [[ -r "$stage/app_elf_snapshot.so" ]]; then
+  mv -f "$stage/app_elf_snapshot.so" "$output/assets/app_elf_snapshot.so"
+fi

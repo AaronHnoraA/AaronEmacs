@@ -24,10 +24,28 @@ Managed sessions use a buffer-local `visible' policy."
 (defvar-local +agent-render--bytes 0)
 (defvar +agent-render--replaying nil)
 (defvar-local +agent-render--projected-prose nil
-  "Non-nil while ETAF owns the rendering of this session's agent replies.")
+  "Non-nil while Flutter owns the rendering of this session's agent replies.")
+(defvar +agent-render--bounded-copy nil
+  "Keep transcript copies within their requested range.")
+(defvar-local +agent-render--native-labels-pending nil)
+
+(defun +agent-render--relabel (original)
+  "Defer native chat labels when a hidden shell is projected by Flutter."
+  (if (and +agent-render--projected-prose
+           (not (get-buffer-window (current-buffer) 'visible)))
+      (setq +agent-render--native-labels-pending t)
+    (setq +agent-render--native-labels-pending nil)
+    (funcall original)))
+
+(defun +agent-render-native-labels (buffer)
+  "Update BUFFER's deferred labels after mounting its native presentation."
+  (with-current-buffer buffer
+    (when (and +agent-render--native-labels-pending
+               (bound-and-true-p agent-shell-chat-mode))
+      (agent-shell-chat--relabel))))
 
 (defun +agent-render--markdown (original &rest arguments)
-  "Preserve source Markdown for replies painted by the ETAF conversation."
+  "Preserve source Markdown for replies painted by the Flutter conversation."
   (if (and +agent-render--projected-prose
            (eq (get-text-property (point-min) 'agent-shell-ui-section) 'body)
            (when-let* ((state (get-text-property (point-min) 'agent-shell-ui-state))
@@ -42,6 +60,9 @@ Managed sessions use a buffer-local `visible' policy."
       (with-silent-modifications
         (remove-text-properties (point-min) (point-max) '(+agent-render-source nil))))
     (apply original arguments)))
+
+(with-eval-after-load 'agent-shell-chat-mode
+  (advice-add 'agent-shell-chat--relabel :around #'+agent-render--relabel))
 
 (defun +agent-render--with-styled-copy (function beg end)
   "Call FUNCTION on a scratch copy of BEG through END with native Markdown styling."
@@ -80,7 +101,8 @@ Managed sessions use a buffer-local `visible' policy."
 
 (defun +agent-render--copy-markdown (original beg end)
   "Preserve native transcript heading nesting in the copied Markdown."
-  (if (text-property-any beg end '+agent-render-source t)
+  (if (and (not +agent-render--bounded-copy)
+           (text-property-any beg end '+agent-render-source t))
       (+agent-render--with-styled-copy original beg end)
     (funcall original beg end)))
 

@@ -629,7 +629,7 @@
         (progn
           (setq panel (+agent/queue agent))
           (with-current-buffer panel
-            (etaf-runtime-flush (etaf-runtime-for-buffer panel))
+            (should (derived-mode-p '+agent-queue-mode))
             (should (string-match-p "kept prompt" (buffer-string)))
             (should (string-match-p "held" (buffer-string)))
             (should (memq #'+agent-queue--changed-h +agent-acp-changed-functions))

@@ -700,7 +700,7 @@ the same object the picker caches, so a revisit keeps what was loaded.")
 (autoload '+agent-history--unmount-preview "tools/agent/history-ui")
 
 (defun +agent-history--preview-render (row pages)
-  "Publish ROW's preview in the reusable ETAF buffer."
+  "Publish ROW's preview in the reusable preview buffer."
   (when (> (length (car pages)) +agent-history--preview-max-messages)
     (setcar pages (seq-take (car pages) +agent-history--preview-max-messages))
     (unless (cdr pages) (setcdr pages t)))
@@ -839,7 +839,7 @@ Return non-nil when it is the box, which leaves the window layout alone."
         (aaron-ui-float-show buffer :key 'agent-history-preview
                              :position (cons (nth 0 geometry) (nth 1 geometry))
                              :width (nth 2 geometry) :height (nth 3 geometry)
-                             :fringe-width 0 :focusable nil :chrome nil :owned t)
+                             :fringe-width 0 :focusable nil :chrome nil)
         t)
     (display-buffer buffer '((display-buffer-reuse-window display-buffer-use-some-window
                                                           display-buffer-pop-up-window)

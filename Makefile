@@ -59,7 +59,7 @@ help:
 	  '  make audit-ui-tokens      Verify committed Noema CSS tokens are current' \
 	  '  make ui-test              Run Aaron UI semantic-token and dashboard ERT tests' \
 	  '  make activity-test        Run activity indicator, Noema snapshot, and keyboard regressions' \
-	  '  make performance-test     Run the ETAF Performance Watch regression' \
+	  '  make performance-test     Run the native Performance Watch regression' \
 	  '  make jupyter-pending-remote-live-smoke  Test broker cleanup across Emacs sessions on a Linux SSH target (opt-in)' \
 	  '  make jupyter-abrupt-exit-live-smoke  Verify broker recovery after SIGKILL of Emacs (opt-in)' \
 	  '  make jupyter-linux-kernel-live-smoke  Run a real Linux SSH ipykernel through the broker (opt-in)' \
@@ -196,17 +196,17 @@ macos-test:
 	$(EMACS) --batch -Q --eval '(setq user-emacs-directory (file-name-as-directory "$(CURDIR)") load-prefer-newer t native-comp-enable-subr-trampolines nil)' --eval '(require (quote package))' --eval '(package-initialize)' -L lisp -L lisp/core -L lisp/core/aaron-ui -L lisp/remote --eval '(progn (require (quote aaron-modules)) (aaron-modules-load-standalone-autoloads))' -l test/macos-boundary-tests.el -f ert-run-tests-batch-and-exit
 
 activity-test:
-	$(EMACS) --batch -Q --eval '(setq user-emacs-directory (file-name-as-directory "$(CURDIR)") load-prefer-newer t native-comp-enable-subr-trampolines nil)' --eval '(require (quote package))' --eval '(package-initialize)' -L lisp -L lisp/core -L lisp/core/aaron-ui -L lisp/remote --eval '(progn (require (quote aaron-modules)) (aaron-modules-load-standalone-autoloads))' -l test/init-activity-tests.el -f ert-run-tests-batch-and-exit
+	$(BATCH) -l test/init-activity-tests.el -f ert-run-tests-batch-and-exit
 
 performance-test:
-	$(EMACS) --batch -Q --eval '(setq user-emacs-directory (file-name-as-directory "$(CURDIR)") load-prefer-newer t native-comp-enable-subr-trampolines nil)' --eval '(require (quote package))' --eval '(package-initialize)' -L lisp -L lisp/core -L lisp/core/aaron-ui --eval '(progn (require (quote aaron-modules)) (aaron-modules-load-standalone-autoloads))' -l test/init-performance-tests.el -f ert-run-tests-batch-and-exit
+	$(BATCH) -l test/init-performance-tests.el -f ert-run-tests-batch-and-exit
 
 project-workflow-test:
 	$(BATCH) -l test/init-project-run-tests.el -l test/init-output-frame-tests.el -l test/init-project-local-tests.el -l test/init-amx-tests.el -f ert-run-tests-batch-and-exit
 
 ui-test:
 	$(UI_TOKEN_BATCH) --eval '(setq user-emacs-directory (file-name-as-directory "$(CURDIR)"))' -l test/aaron-ui-tests.el -f ert-run-tests-batch-and-exit
-	$(EMACS) --batch -Q --eval '(setq user-emacs-directory (file-name-as-directory "$(CURDIR)") load-prefer-newer t native-comp-enable-subr-trampolines nil)' --eval '(require (quote package))' --eval '(package-initialize)' -L lisp/core -L lisp/core/aaron-ui -l test/aaron-ui-etaf-tests.el -f ert-run-tests-batch-and-exit
+	$(EMACS) --batch -Q --eval '(setq user-emacs-directory (file-name-as-directory "$(CURDIR)") load-prefer-newer t native-comp-enable-subr-trampolines nil)' --eval '(require (quote package))' --eval '(package-initialize)' -L lisp/core -L lisp/core/aaron-ui -l test/aaron-ui-migration-tests.el -f ert-run-tests-batch-and-exit
 	$(BATCH) -l test/noema-icon-tests.el -f ert-run-tests-batch-and-exit
 	$(BATCH) -l test/init-open-place-tests.el -f ert-run-tests-batch-and-exit
 	$(BATCH) -l test/init-windows-tests.el -l test/init-window-lifecycle-tests.el -l test/init-frame-buffers-tests.el -l test/agent-buffer-management-tests.el -l test/agent-display-audit-tests.el -l test/agent-manager-tests.el -l test/agent-pages-ui-tests.el -l test/agent-lifecycle-e2e.el -l test/agent-acp-tests.el -l test/popup-agent-tests.el -l test/init-output-frame-tests.el -l test/agent-runtime-tests.el -f ert-run-tests-batch-and-exit

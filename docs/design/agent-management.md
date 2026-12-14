@@ -70,12 +70,13 @@ Research 的逻辑 Session 和 Run ID 不可互换。关闭视图只改变显示
 
 ### 日常入口与视图
 
-`/next`（`C-c A j`）跳到下一个等待你的会话，待审批和问答直接落在原生控件上，
-按其上的 `y`/`n` 决定；`/queue`（`q`）管理排队的 prompt；`/changes`（`l`）打开这个
+`/next`（`C-c A j`）跳到下一个等待你的会话。Flutter 聊天显示待处理请求，
+可以点击控件，或用 `C-c C-a` 选择请求和答复。原生聊天直接跳到待处理控件。
+`/queue`（`q`）管理排队的 prompt；`/changes`（`l`）打开这个
 会话改过的文件；`/resume`（`h`）从 Claude Code、Codex、OpenCode、Antigravity 的统一历史恢复或接续对话，没有活动会话时也可用，列表按时间从新到旧（C55、C63）。
 `H-A`（macOS Option-Shift-A）、`SPC a a` 和 `M-x agent-manager` 打开项目池管理器，
 加前缀查看所有项目；从管理器里再次执行返回。`C-c A S/G/U` 分别选择同一浮窗的
-All、Inbox、Usage 页签。GUI 使用 Aaron ETAF，按 target/workspace 分组；
+All、Inbox、Usage 页签。GUI 使用 Flutter，按 target/workspace 分组；
 Interactive、Portal、Worktrees、Noema Research 及 Previous generations
 是会话行上的来源标签。左侧是可折叠的会话
 导航；Sessions 与 Inbox 右侧直接显示原生聊天 buffer，保留其工具、审批、表单与输入。单击、Tab
@@ -88,7 +89,7 @@ Interactive、Portal、Worktrees、Noema Research 及 Previous generations
 Transient：停止、重连、改名、结束、按能力提供 fork、模型与队列；支持时
 另有 Research 的工作导航、归档和上下文换代。`X` 停止同 target、workspace
 项目池中的当前工作，各会话仍经过自己的业务 owner。聊天正文 `?` 打开同一菜单，
-输入区保留问号；ETAF 的 `?` 显示原生快捷键帮助。
+输入区保留问号；聊天正文的 `?` 打开会话动作。
 
 选择、搜索、滚动和折叠属于视图状态，刷新保留稳定实体。隐藏退订事件并释放
 计时器及临时预览窗口；关闭还释放 UI Runtime。两者都保留 agent 进程、输入与队列。
@@ -104,7 +105,7 @@ Usage 仅读取已上报数据；未知值不显示为零。`+agent-top` 的 GUI
 队列采用带序号、正文和 held 状态的紧凑卡片，顶部汇总待发与挂起数量；列表可滚动，
 完整文本保留在悬停提示中。原生 Sessions、Worktree attempts、Context 表格保留
 原有行身份和动作，以统一标题、数量、可见列标题及空状态呈现。后台任务页使用
-ETAF UI 的标准按钮、状态标签与分区；Detailed usage 保留原生诊断面板和控制能力。
+原生 Aaron UI 按钮、状态标签与分区；Detailed usage 保留原生诊断面板和控制能力。
 
 普通会话默认显示在当前 frame 的右侧 Agent dock。A 切到 B 复用当前聊天窗格，
 不改其他手工分屏；没有当前聊天时先复用本 frame 的已有视图，再分配空闲侧窗。
@@ -121,13 +122,15 @@ popup / dock / embedded 类型返回，Portal 保留用户调整后的高度。
 多窗口展示只引用这些会话，不合并对话，也不为显示另起执行。终端的原生视图保持
 单实例；Agent 的普通 Emacs buffer 可由用户在多个窗口展示，各窗口独立返回。
 
-聊天使用 ETAF Doc 显示 Markdown，并保留活动分组折叠。借鉴
+聊天使用 Flutter Markdown 显示正文，并保留活动分组折叠。借鉴
 [dsh-emacs 的视觉层次与输入反馈](https://github.com/vritser/dsh-emacs/blob/main/docs/ui-styling.md)，
 会话抬头用单行文本与细分隔线，显示项目与连接信息。用户消息用细边线和
 `Me` 标识，输入以独立的 `❯` 标出，保留原生多行编辑。角色和提示使用 Aaron
 的语义色，正文保持正文字体，思考和摘要降低对比度。
 草稿编辑区从一行开始，最高占窗高的 30％。长草稿在区内滚动，编辑时保持光标可见。
 工具的完成、运行和失败分别使用语义色，Wave、Dragon、Lotus 切换后同步更新。
+Flutter 在窗口隐藏或被完全遮挡时暂停出帧并释放视口缓冲。Agent 的会话、草稿和
+历史继续由 Emacs 持有。恢复显示时补发可见视图错过的更新，运行计时延续原回合。
 输入区的操作行显示当前 `Cmd-RET`／`Cmd-S-RET` 的真实提交路径，有队列时显示数量和
 挂起数，按钮和 `/queue` 都打开同一队列。连接中和 client 退出分别显示明确提示。
 提示只属于显示，不进入复制文本、草稿、协议或撤销历史。`C-a` 在输入首行停在
@@ -225,7 +228,7 @@ agent 事件通过 `tools/agent/notifications` 交给 `aaron-notify`。默认策
   动作通过显式钩子扩展。普通项目的列表、改名、重启、原生 fork、预览和停止
   使用同一套 Emacs 会话数据；Noema 的持久归档及工作块导航只在业务适配中添加。
 - **C11 管理入口直接且统一。** `H-A`、`SPC a a`、`agent-manager` 打开同一
-  管理器；分组包含 target/workspace，筛选不改执行事实。GUI 使用 ETAF 公共组件，
+  管理器；分组包含 target/workspace，筛选不改执行事实。GUI 使用 Flutter 组件，
   原生列表作为 TTY 后备。测试：`agent-manager-c11-*`。
 - **C12 管理器只拥有视图。** 关闭或隐藏不结束 agent；选择和刷新不清未读，
   隐藏释放 UI 事件与计时器，重新打开补画。测试：`agent-manager-c12-*`。
@@ -248,7 +251,7 @@ agent 事件通过 `tools/agent/notifications` 交给 `aaron-notify`。默认策
   单击和 j/k 只预览；RET 确认进入，q 返回来源。预览不清未读，不接管显示归属，
   隐藏、关闭及会话失效均释放预览窗口，不让隐藏 frame 阻碍自动回收。
 - **C19 操作菜单可发现。** 管理器的 `.` 与聊天正文的 `?` 使用同一分组 Transient；
-  `C-c C-z` 两处通用。ETAF 的 `?` 保留原生快捷键帮助，聊天输入区仍可输入问号。
+  `C-c C-z` 两处通用。聊天正文的 `?` 打开动作，输入区仍可输入问号。
   待审批/问答可以直接定位原生控件，决定由用户提交。
   状态不支持的动作不得伪装成可用。全流程需覆盖真实 stdio 与原生聊天控件。
 - **C20 各来源共享会话管理。** 普通、Portal、worktree 和 Noema Research 会话
@@ -333,7 +336,7 @@ agent 事件通过 `tools/agent/notifications` 交给 `aaron-notify`。默认策
   steering 在等待审批或问答时需要确认；确认被取消或同步提交失败，原条目与顺序保留。
   测试：`agent-queue-c39-*`。
 - **C40 注意导航直达请求。** `C-c A j` 按审批、问答、失败、断开、未读的顺序跨项目
-  循环，Pi 也在其中，带前缀只看当前项目；Inbox 同序。待审批和问答直接落在原生控件上。点击
+  循环，Pi 也在其中，带前缀只看当前项目；Inbox 同序。待审批和问答会显示在聊天中。点击
   单条通知同样直达仍未解决的请求，点击合并通知打开 Inbox。测试：`agent-attention-c40-*`。
 - **C41 管理器说明会话在做什么。** 快照报告提供方标题、最近 prompt、待决请求的
   标题、已运行时长、停止原因和队列数；行与详情直接显示，筛选也覆盖标题和 prompt。
@@ -512,7 +515,7 @@ shell-maker 的目标名，不更换 buffer、进程或原生 session ID。
   同一次选择内切换候选仍复用预览。预览与查看都从 transcript 末尾按固定大小的字节窗
   往前分页读取（只解码像消息的行，单条消息有字数上限），从不读整个文件：悬浮框最新的在上，
   滚到底再加载更早的一页，一个对话最多保留 60 条，一次选择最多缓存 24 个对话。`Cmd-RET`
-  打开 ETAF 阅读页，按时间顺序显示当前页，默认每页最多 20 条。`<` 和 `>` 双向翻页，
+  打开原生 Markdown 阅读页，按时间顺序显示当前页，默认每页最多 20 条。`<` 和 `>` 双向翻页，
   `r` 恢复会话，`o` 打开原始 transcript 文件。打开规则：在会话里用该会话的
   agent，否则用对话自己的 agent。同一 agent 走原生恢复（会话里原地恢复，保留窗口、
   popup 与 Noema 名字；否则新会话），并开启严格恢复；另一 agent 的对话，或原生恢复
@@ -675,10 +678,10 @@ shell-maker 的目标名，不更换 buffer、进程或原生 session ID。
 | 有界任务回执、完成通知与后台派工命令 | `lisp/tools/agent/{requests,delegate}.el` |
 | 常规视图放置、来源返回、frame 边界与物理替换 | `lisp/tools/agent/views.el` |
 | 聊天配色、提交语义和提示开关 | `lisp/tools/agent/appearance.el` |
-| ETAF 会话正文、历史、工具、审批、问答和输入 | `lisp/tools/agent/gpu-chat.el` |
+| Flutter 正文、工具、审批、问答和原生输入 | `lisp/tools/agent/chat-flutter.el` |
 | 管理页面的指标、上下文进度和原生表格样式 | `lisp/tools/agent/ui.el` |
 | 会话列表、Inbox、可取消预览与通用操作 | `lisp/tools/agent/sessions.el` |
-| ETAF Agent Manager、分组筛选和 UI 生命周期 | `lisp/tools/agent/manager.el` |
+| Flutter Agent Manager、分组筛选和 UI 生命周期 | `lisp/tools/agent/manager.el` |
 | 按能力提供的原生会话与领域动作菜单 | `lisp/tools/agent/menu.el` |
 | 排队 prompt 的编辑、恢复与面板 | `lisp/tools/agent/queue.el` |
 | 所有动作的唯一列表，生成前缀、菜单和斜杠命令 | `lisp/tools/agent/actions.el` |
@@ -702,72 +705,22 @@ list/load/resume/fork/steer 能力。Noema 通过显式钩子补充业务 ID、
 
 ## Agent Shell 聊天 UI 重写
 
-`agent-shell`、项目 Agent dock、Portal、管理器预览和协作面板的 Pi 都打开同一套
-ETAF 聊天界面。macOS 图形窗口默认使用 EGFX Metal，终端使用 ETAF 的文本渲染。
-标题栏沿用 Agent Shell 的单行 `Agent ➤ 模型 ➤ 推理强度 ➤ 模式 ➤ 目录`，可点击
-切换会话、模型、推理强度和模式，窄窗省略部分字段。新建 Codex 或 Claude 会话时显示它们
-在 Agent Shell 中的开场图案。展开启动记录时切换到可独立滚动的日志。正文、历史、审批和
-输入区随当前窗格展开。消息正文用 ETAF Doc，表格根据窗格宽度排版，工具结果与差异展开后按页浏览。
-审批和问答用 ETAF 交互组件，
-文件链接按会话的工作目录
-和 Remote 路由解析。History 在当前视图分页读取会话记录，`/` 查找文字，
-`n` / `p` 在结果之间移动，未搜索时按消息和可操作控件导航。`C-c C-e` 回输入。
-重新连接后，根据 Agent Shell 的原生提示边界逐轮恢复近期问答。新回复出现时，较早的长回复
-仍保留可读的正文页。
+图形会话通过 EGFX 显示 Flutter 聊天。聊天窗格由 Flutter 正文和配对的原生
+编辑窗口组成，编辑窗口直接操作 Agent Shell 草稿。TTY 或 Flutter 宿主不可用时，
+同一入口打开原生 Agent Shell Buffer。打开、挂载和返回使用共用视图控制器。
 
-回合开始即显示等待状态，收到正文后显示生成状态。Agent 发来的思考摘要和连续工具调用在活动组内查看。
-组和明细分别遵循 Agent Shell 的展开设置。默认展示当前活动，回合完成后折叠，仍可展开查看命令、输出和差异。
-展开工具明细时可预览本地图片。正文可在当前可见区域拖选，用 `Cmd-C` 或 `M-w` 复制。
-聊天界面使用 Emacs 字体，沿用来源窗格的文本缩放，也响应当前窗格的文本缩放命令。
+默认 `RET` 换行、`Cmd-RET` 发送、`Cmd-S-RET` 排队、`C-c C-a` 查看待决请求。
+`+agent-flutter-chat-toggle-keys` 切换 Codex 键位。原生草稿提供输入法、Evil、
+撤销、补全和剪贴板。历史与状态通过共享 ACP 客户端读取，工具详情在用户展开时请求。
 
-`agent-shell-prompt-compose`、`agent-shell-other-buffer`、`agent-shell-toggle` 和
-`agent-shell-switch-buffer` 进入同一 ETAF 视图。手动切到执行 buffer 也在原窗格
-挂载 ETAF。旧 Viewport 的独立编辑与读历史 buffer、标题栏布局以及重复的增量渲染
-已移除。已有的 `agent-shell-viewport-*` 命令将提交、队列、历史翻页、引用、
-切换模型和打开日志等操作交给同一个 ETAF 会话。升级时还会接回仍打开的旧草稿。
-重载、重启和派生会话等命令以窗格对应的会话为目标。
-编辑时 `M-p` / `M-n` 召回或返回草稿，`M-r` 搜索已发送的输入。
-输入 `@`、`/` 或按 `M-TAB` 时使用 Agent Shell 的文件与命令候选。补全窗口
-只在这次交互内接管焦点，选择或取消后回到同一草稿。
-发送和排队后保留输入焦点。macOS 的 Metal 窗格同步原生光标位置，中文候选框跟随输入区光标。
-历史页保留 `b` / `f` 翻页、`o` 回输入和原有的快捷回复，`R` 引用最后一条回复。
-拖入文件和粘贴媒体使用 Agent Shell 的附件处理，草稿同步在会话和输入区之间。
-
-保留 Agent Shell 现有命令、变量、hooks、会话 buffer 和共享 Agent API。
-创建、恢复、队列、审批、问答、工具、日志、模型选择和 Remote 操作仍走
-Agent Shell 与现有 ACP 层。外层 ETAF 负责消息、工具状态、导航和输入交互，
-本地配置层持有快捷键、主题与项目接入。Treemacs 以会话目录为来源，诊断、
-重连和重试使用窗格对应的执行 buffer。Noema 的派工、PTY 接管与交还、LaTeX
-导出的私有任务仍通过共享 ACP 接口操作原会话。界面用原生 Buffer 和真实可编辑区域，
-保持草稿、输入法、撤销、区域选择、补全和文件链接。参考 ETAF Pi 的同 buffer
-多行输入、工具结果按需展开和有界历史视口。
-[ETAF Pi](https://github.com/emacs-taf/etaf-pi) · [UI 公共 API](elegant-ui.md#渲染后端与公共-api) · [本地源码来源](../../site-lisp/AGENT-UPSTREAMS.md)
+聊天视图使用会话目录解析链接，文件和 Remote 路由由 Emacs 处理。布局、控件、选区
+和跟随状态由 Flutter 处理。重启会话沿用原有恢复逻辑，保留草稿和已挂起的队列。
 
 ### 增量渲染
 
-- 从现有 Agent Shell 学习流式合并、局部更新和资源所有权。它用按回合更新的
-  fragment 保存文本区间，在 Markdown 中通过 watermark 跳过已稳定前缀，
-  折叠工具正文在展开时才渲染。沿用现有事件和批次语义，前端集中处理
-  已改动的消息或工具块，稳定块保持身份、折叠与滚动锚点。
-  本地渲染层已有按可见性延后发布和按 buffer 计量的待渲染上限，
-  由 `+agent-render-policy` 和 `+agent-render-cache-max-bytes` 控制。
-  [Markdown 渲染器](../../site-lisp/agent-shell/agent-shell-markdown.el) · [会话事件与刷新](../../site-lisp/agent-shell/agent-shell.el) · [本地延后发布](../../lisp/tools/agent/render.el)
-- 流式合并发布间隔为 40 ms。界面保留最近四块已发布文本和约 4 Ki 字符的流式尾部。
-  流式文本已有可识别的 Markdown 时，先渲染有界的正文预览。已显示且内容相同的 Markdown 块
-  保留同一视图，末尾文字更新只重绘发生变化的块。工具输出在展开时生成。
-  收尾用 ETAF Doc 一次解析完整正文，并把正文和回合状态一起发布。跨段落的引用、
-  围栏和表格仍按整条消息解析。ETAF 接管回复时，隐藏执行 buffer 保留原始 Markdown
-  和 Agent Shell 的片段属性。复制可见文本和导出历史时，按选取范围临时恢复原有样式。
-  正文支持 `\(...\)` 和 `\[...\]` 的公式定界符，仍由 ETAF Doc 显示公式。
-  [ETAF Markdown 架构](https://github.com/emacs-taf/etaf-md/blob/d804e772d793044c9fbfabe67532d6b488d2eb4a/docs/architecture.md) · [源码对照](../works/markdown-detail/etaf-md.md)
-- 以窗口可见范围限制布局和发布成本。缩放、主题变化和宽度变化只失效依赖
-  这些参数的布局。不同窗口各自保存滚动位置，跟随输出只影响原先跟随的窗口。
-  稳定布局中的精细滚动同步更新命中测试与底部锚点，Metal 只移动正文绘制组。
-  超过 24 个 Markdown 块的回复按每页最多 12 块显示，最新回复打开末页，较早回复
-  从首页继续翻阅。分页状态随窗格保存，完整回复可通过原命令复制。工具结果在原会话
-  中展开，长结果每次展示一页。普通长代码围栏每页最多 40 行、4096 字符，
-  完整代码可一次复制。专用语言渲染器和依赖整段上下文的围栏装饰沿用 ETAF Doc。
-  远程图片下载关闭时通过浏览器打开，开启时可在会话内点击加载。
+- 同一会话的正文行使用稳定 ID，流式更新批次只传变化。旧记录通过分页取回。
+- Flutter 视图保存滚动、展开状态和临时内容，编辑窗口继续使用原生缓冲区状态。
+- 隐藏执行缓冲区保留原始 Markdown 和 Agent Shell 片段属性，供历史、复制和导出使用。
 
 ### 内存与退出
 
@@ -778,7 +731,7 @@ Agent Shell 与现有 ACP 层。外层 ETAF 负责消息、工具状态、导航
   Runtime、marker、临时 buffer、图片和进程回调。隐藏视图暂停发布和非必要
   工作，正在运行的会话由现有 owner 接管。迟到回调检查其对应的会话或视图
   仍有效后再发布。保留原入口对结束会话和关闭视图的语义。
-  [Agent Shell 会话清理](../../site-lisp/agent-shell/agent-shell.el) · [ETAF 视图释放](../../lisp/tools/agent/gpu-chat.el)
+  [Agent Shell 会话清理](../../site-lisp/agent-shell/agent-shell.el) · [Flutter 聊天视图](../../lisp/tools/agent/chat-flutter.el)
 
 实时视图保留最近 96 条呈现记录，历史每页约 24,000 个字符。多个显示窗口各自挂载
 一个 Runtime，共用同一草稿、工具和审批状态。最后一个视图退出时退订 ACP 事件，

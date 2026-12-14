@@ -367,13 +367,12 @@ leader 入口：
 - `SPC h p`
   同上。
 
-这个 buffer 在 GUI 中使用 Aaron UI 共用浮窗，不改变主窗口分屏。页面用 ETAF
-排列数据，仍使用 Aaron UI 原有色板和图标；`1`～`6` 或顶部按钮切换
+这个原生 buffer 在 GUI 中使用 Aaron UI 共用浮窗，保留主窗口分屏。
+`1`～`6` 或顶部按钮切换
 Overview、Processes、Buffers、Hooks & timers、后台任务、Noema。皮卡丘直接打开
 同一个监控面板的后台任务页。默认只在打开和按 `g` 时采样；
 如果按 `a` 临时开启自动刷新，隐藏或关闭面板时会停止刷新 timer。
-原来的纯文本完整报告可用 `y` 复制。ETAF 在第一次打开整页时才加载，
-启动和简单的 Transient dispatch 不加载它。里面可以看：
+完整纯文本报告可用 `y` 复制。报告包含以下数据。
 
 - `ps` 里的 Emacs CPU、内存、RSS、子进程（原始 `ps` 行，只到直接子进程）。
 - **Toolchain Memory**：Emacs 整个后代进程树（递归，不止直接子进程）的 RSS

@@ -43,19 +43,43 @@
             (frame-list)))
 
 (defun +agent-view-windows (buffer)
-  "Return all live presentation windows for BUFFER."
+  "Return one primary window for each live presentation of BUFFER."
   (cl-loop for frame in (frame-list)
            append (seq-filter
                    (lambda (window)
                      (eq (+agent-view-session (window-buffer window)) buffer))
                    (window-list frame 'nomini))))
 
-(autoload '+agent-gpu-chat-open "tools/agent/gpu-chat" nil t)
+(autoload '+agent-flutter-chat-open "tools/agent/chat-flutter" nil t)
+(declare-function +agent-flutter-chat-focus-input "tools/agent/chat-flutter" ())
+
+(defun +agent-view--native-chat (buffer window)
+  "Display BUFFER directly in WINDOW as the native chat fallback."
+  (let ((dedicated (window-dedicated-p window))
+        (record (window-parameter window '+agent-view)))
+    (unwind-protect
+        (progn
+          (set-window-dedicated-p window nil)
+          (set-window-parameter window '+agent-view-native-chat buffer)
+          (set-window-buffer window buffer)
+          (when (fboundp '+agent-render-native-labels)
+            (+agent-render-native-labels buffer))
+          (when record
+            (set-window-parameter window '+agent-view
+                                  (plist-put (copy-sequence record) :buffer buffer))))
+      (set-window-dedicated-p window dedicated))))
 
 (defun +agent-view-present (buffer window)
   "Mount BUFFER's conversation in WINDOW and return that window."
   (let ((previous (window-buffer window)))
-    (+agent-gpu-chat-open buffer window)
+    (if (and (display-graphic-p (window-frame window))
+             (condition-case err
+                 (+agent-flutter-chat-open buffer window)
+               (error
+                (message "Flutter chat unavailable: %s" (error-message-string err))
+                nil)))
+        (set-window-parameter window '+agent-view-native-chat nil)
+      (+agent-view--native-chat buffer window))
     (when (and (buffer-live-p previous)
                (not (eq previous buffer))
                (eq (+agent-view--legacy-shell previous) buffer))
@@ -63,6 +87,13 @@
           (+agent-view--transfer-legacy-draft previous buffer)
         (error (display-warning 'agent-shell (error-message-string err))))))
   window)
+
+(defun +agent-view-focus-input ()
+  "Focus the current chat's input using its active renderer."
+  (cond ((and (fboundp '+agent-flutter-chat-focus-input)
+              (+agent-flutter-chat-focus-input)))
+        ((+agent-acp-agent-buffer-p (window-buffer))
+         (with-current-buffer (window-buffer) (goto-char (point-max))))))
 
 (defun +agent-view--legacy-shell (buffer)
   "Find the backing session when BUFFER is a legacy shell or viewport."
@@ -100,10 +131,11 @@
 (defun +agent-view--window-buffer-change (frame)
   "Queue newly displayed native Agent Shell views in FRAME for conversion."
   (dolist (window (window-list frame 'nomini))
-    (when (+agent-view--legacy-shell (window-buffer window))
+    (when (and (not (eq (window-parameter window '+agent-view-native-chat) (window-buffer window)))
+               (+agent-view--legacy-shell (window-buffer window)))
       (setf (alist-get window +agent-view--legacy-windows) (window-buffer window))))
   (when (and +agent-view--legacy-windows (not (timerp +agent-view--legacy-timer)))
-    ;; ETAF may measure fonts by briefly swapping buffers.  Mount outside redisplay.
+    ;; Mount the presentation outside redisplay.
     (setq +agent-view--legacy-timer
           (run-at-time 0 nil #'+agent-view--convert-legacy-windows))))
 
@@ -248,11 +280,14 @@ User-created agent splits and windows in other frames are left alone."
          (window
           (or (and (window-live-p (plist-get request :window)) (plist-get request :window))
               (and (not request) (eq (window-frame selected) frame)
-                   (+agent-view--agent-window-p selected) selected)
+                   (+agent-view--agent-window-p selected)
+                   (eq (+agent-view-session (window-buffer selected)) buffer) selected)
               (seq-find (lambda (candidate)
                           (and (+agent-view--agent-window-p candidate)
                                (eq (+agent-view-session (window-buffer candidate)) buffer)))
                         (window-list frame 'nomini))
+              (and (not request) (eq (window-frame selected) frame)
+                   (+agent-view--agent-window-p selected) selected)
               (and (not request)
                    (car (sort (seq-filter #'+agent-view--managed-p (window-list frame 'nomini))
                               (lambda (a b) (> (window-use-time a) (window-use-time b)))))))))
@@ -301,7 +336,7 @@ User-created agent splits and windows in other frames are left alone."
         window)))))
 
 (defun +agent-view-show (buffer)
-  "Show BUFFER's ETAF conversation using the active window's placement."
+  "Show BUFFER's conversation using the active window's placement."
   (when-let* ((window (+agent-view--place buffer)))
     (+agent-view-present buffer window)))
 
@@ -343,9 +378,10 @@ User-created agent splits and windows in other frames are left alone."
   "Hide BUFFER's local view; hiding a background view never changes focus."
   (let* ((selected (selected-window))
          (frame (window-frame selected))
-         (window (if (eq (+agent-view-session (window-buffer selected)) buffer) selected
-                   (+agent-view--window-for-session buffer frame)))
-         (foreground (eq selected window)))
+         (current (if (eq (+agent-view-session (window-buffer selected)) buffer) selected
+                    (+agent-view--window-for-session buffer frame)))
+         (foreground (eq selected current))
+         (window current))
     (when (window-live-p window)
       (if-let* ((hide (window-parameter window 'aaron-ui-preview-hide-function)))
           (when foreground (funcall hide))
@@ -363,6 +399,8 @@ User-created agent splits and windows in other frames are left alone."
             (select-window origin))
           (when (and (buffer-live-p presentation)
                      (buffer-local-value '+agent-view-session-buffer presentation)
+                     (not (with-current-buffer presentation
+                            (derived-mode-p '+agent-flutter-chat-draft-mode)))
                      (not (get-buffer-window presentation t)))
             (kill-buffer presentation)))))))
 

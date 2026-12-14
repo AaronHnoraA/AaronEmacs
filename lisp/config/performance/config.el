@@ -20,13 +20,13 @@
 (declare-function aaron-open-resolve-file-name "aaron-open"
                   (file &optional directory))
 (declare-function aaron-open-visit-file "aaron-open" (file &optional wildcards))
-(declare-function aaron-ui-performance-view "aaron-ui-performance"
-                  (state selected activity-state owner))
 (declare-function aaron-ui-float-show "aaron-ui-float" (buffer &rest options))
 (declare-function aaron-ui-float-panel-for-buffer "aaron-ui-float" (buffer))
 (declare-function aaron-ui-float-close "aaron-ui-float" (&optional panel no-kill))
 (declare-function aaron-ui-float-available-p "aaron-ui-float" ())
 (declare-function +activity-board/refresh "ui/activity/config" ())
+(declare-function +activity-board--classic-refresh "ui/activity/config" (&optional header))
+(declare-function +activity-board--selected-entry "ui/activity/config" (&optional position))
 (declare-function +activity-board/toggle-auto-refresh "ui/activity/config" ())
 (declare-function +activity-board-keys-mode "ui/activity/config" (&optional arg))
 (declare-function +activity-board--cleanup "ui/activity/config" ())
@@ -44,9 +44,7 @@
 (declare-function +noema/wiki-home "noema/bridge/config" ())
 (declare-function +noema/agenda "noema/bridge/config" (&optional query))
 (declare-function +noema/stop "noema/bridge/config" ())
-(defvar +activity-board--entries)
 (declare-function +activity--poll "ui/activity/config" (&optional force))
-(defvar +activity-board--state)
 (defvar +activity-board--auto-timer)
 
 (defgroup +performance nil
@@ -80,23 +78,11 @@
 (defvar-local +performance--last-sample nil
   "Most recent structured performance sample for this board.")
 
-(defvar-local +performance--view-state nil
-  "ETAF ref holding the current Performance Watch snapshot.")
-
 (defvar-local +performance--tab-state nil
-  "ETAF ref holding the selected Performance Watch section.")
-
-(defvar-local +performance--activity-state nil
-  "ETAF ref holding the Activity tab snapshot in this watch buffer.")
-
-(defvar-local +performance--buffer-entries nil
-  "Host reference to live buffer mapping for monitor row actions.")
+  "Selected section of the Performance Watch.")
 
 (defvar-local +performance--recording nil
   "Whether each refresh should append a performance record.")
-
-(defvar +performance--capture-buffer nil
-  "Transient buffer used only to capture one ETAF report section.")
 
 (defface +performance-title-face
   '((t :inherit font-lock-function-name-face :weight bold :height 1.25))
@@ -137,7 +123,7 @@
 (set-evil-initial-state! '+performance-watch-mode 'emacs)
 
 (defvar-keymap +performance-watch-keys-mode-map
-  :doc "Shortcuts layered over the ETAF Performance Watch page."
+  :doc "Shortcuts layered over the Performance Watch page."
   "g" #'+performance/watch-refresh-current
   "G" #'+performance/garbage-collect
   "y" #'+performance/copy-page
@@ -161,7 +147,7 @@
   "q" #'+performance/watch-quit)
 
 (define-minor-mode +performance-watch-keys-mode
-  "Keyboard shortcuts for the ETAF Performance Watch page."
+  "Keyboard shortcuts for the Performance Watch page."
   :lighter " PerfWatch"
   :keymap +performance-watch-keys-mode-map
   (when (and +performance-watch-keys-mode (fboundp 'evil-local-mode))
@@ -172,47 +158,29 @@
   (interactive
    (list (intern (completing-read "Performance section: "
                                   '("overview" "processes" "buffers" "hooks"
-                                    "activity" "noema")
-                                  nil t))))
-  (unless +performance--tab-state
+                                    "activity" "noema") nil t))))
+  (unless (derived-mode-p '+performance-watch-mode)
     (user-error "Not in a Performance Watch page"))
-  (etaf-set-value +performance--tab-state tab)
-  (if (memq tab '(activity processes))
-      (progn
-        (require 'ui/activity/config)
-        (when (eq tab 'activity)
-          (+performance-watch-cleanup))
-        (when (and (eq tab 'processes)
-                   (timerp +activity-board--auto-timer))
-          (cancel-timer +activity-board--auto-timer)
-          (setq +activity-board--auto-timer nil))
-        (+activity--poll t)
-        (+activity-board-keys-mode 1)
-        (+activity-board/refresh)
-        (when (eq tab 'processes)
-          (+performance/watch-refresh)))
-    (when (timerp +activity-board--auto-timer)
+  (let ((tasks (memq tab '(activity processes))))
+    (when (and (not (eq tab +performance--tab-state))
+               (timerp +activity-board--auto-timer))
       (cancel-timer +activity-board--auto-timer)
       (setq +activity-board--auto-timer nil))
-    (when (fboundp '+activity-board-keys-mode)
-      (+activity-board-keys-mode -1))
+    (setq +performance--tab-state tab)
+    (when (eq tab 'activity) (+performance-watch-cleanup))
+    (when tasks (+activity--poll t))
+    (+activity-board-keys-mode (if tasks 1 -1))
     (+performance/watch-refresh)))
 
 (defun +performance/watch-refresh-current ()
-  "Refresh the currently selected monitor page."
+  "Refresh the selected monitor page."
   (interactive)
-  (pcase (and +performance--tab-state
-              (etaf-value +performance--tab-state))
-    ('activity (+activity-board/refresh))
-    ('processes (+activity-board/refresh)
-                (+performance/watch-refresh))
-    (_ (+performance/watch-refresh))))
+  (+performance/watch-refresh))
 
 (defun +performance/watch-toggle-auto-current ()
   "Toggle automatic refresh for the selected monitor page."
   (interactive)
-  (if (eq (and +performance--tab-state
-               (etaf-value +performance--tab-state)) 'activity)
+  (if (eq +performance--tab-state 'activity)
       (+activity-board/toggle-auto-refresh)
     (+performance/watch-toggle-auto-refresh)))
 
@@ -474,8 +442,7 @@
 (defun +performance/toggle-recording ()
   "Toggle appending a record on every performance refresh."
   (interactive)
-  (unless (or (derived-mode-p '+performance-watch-mode)
-              +performance--view-state)
+  (unless (derived-mode-p '+performance-watch-mode)
     (user-error "Not in a performance watch buffer"))
   (setq-local +performance--recording (not +performance--recording))
   (+performance/watch-refresh)
@@ -592,8 +559,7 @@ place instead of requiring a manual audit."
   (insert (format "%-24s %s\n" "Version" emacs-version))
   (insert (format "%-24s %s\n" "Uptime" (emacs-uptime)))
   (insert (format "%-24s %d\n" "Buffers"
-                  (length (delq +performance--capture-buffer
-                                (buffer-list)))))
+                  (length (buffer-list))))
   (insert (format "%-24s %d\n" "Processes" (length (process-list))))
   (insert (format "%-24s %d / %d\n" "Timers / idle timers"
                   (length timer-list)
@@ -714,30 +680,24 @@ The return value is a list of plists with `:hook', `:global-count',
              (+performance--hook-count
               (and (boundp 'jit-lock-functions) jit-lock-functions)))))
    (seq-take
-    (sort (delq +performance--capture-buffer
-                (copy-sequence (buffer-list)))
+    (sort (copy-sequence (buffer-list))
           (lambda (left right)
             (> (buffer-size left) (buffer-size right))))
     (or limit 20))))
 
-(defun +performance--buffer-rows ()
-  "Return actionable rows for every ordinary live buffer."
-  (let ((entries (make-hash-table :test #'equal))
-        rows)
-    (dolist (buffer (sort (copy-sequence (buffer-list))
-                          (lambda (left right)
-                            (> (buffer-size left) (buffer-size right)))))
-      (when (and (not (eq buffer (current-buffer)))
-                 (not (string-prefix-p " " (buffer-name buffer))))
-        (with-current-buffer buffer
-          (let ((ref (intern (format "monitor-buffer:%s" (buffer-name buffer)))))
-            (puthash ref buffer entries)
-            (push (list :ref ref :buffer buffer :name (buffer-name buffer)
-                        :size (buffer-size) :mode major-mode
-                        :file buffer-file-name)
-                  rows)))))
-    (setq-local +performance--buffer-entries entries)
-    (nreverse rows)))
+(defun +performance--insert-buffer-rows ()
+  "Insert actionable rows for ordinary live buffers."
+  (+performance--section "Buffers")
+  (dolist (buffer (sort (copy-sequence (buffer-list))
+                       (lambda (left right) (> (buffer-size left) (buffer-size right)))))
+    (unless (or (eq buffer (current-buffer)) (string-prefix-p " " (buffer-name buffer)))
+      (let ((name (buffer-name buffer)))
+        (aaron-ui-board-insert-row
+         :id name :icon 'file :title name :meta (format "%d chars" (buffer-size buffer))
+         :detail (or (buffer-local-value 'buffer-file-name buffer)
+                     (symbol-name (buffer-local-value 'major-mode buffer)))
+         :action (lambda (_) (+performance/open-buffer buffer))
+         :properties (list '+performance-buffer buffer))))))
 
 (defun +performance--insert-buffer-hotspots ()
   "Insert largest buffers and local hook counts."
@@ -760,8 +720,7 @@ The return value is a list of plists with `:hook', `:global-count',
 This API is intended for quick debugging from `emacsclient --eval' or batch
 tools; it samples once and does not start any refresh timers."
   (let ((buffer (or inspected-buffer
-                    (and (or (derived-mode-p '+performance-watch-mode)
-                             +performance--view-state)
+                    (and (derived-mode-p '+performance-watch-mode)
                          (buffer-live-p +performance--inspected-buffer)
                          +performance--inspected-buffer)
                     (current-buffer))))
@@ -797,91 +756,52 @@ This samples once and does not mutate or display the performance board."
       (+performance--insert-report sample buffer)
       (buffer-substring-no-properties (point-min) (point-max)))))
 
+(defun +performance--insert-tabs ()
+  "Insert the Performance Watch section controls."
+  (aaron-ui-board-insert-actions
+   (mapcar (lambda (tab)
+             (list :label (capitalize (symbol-name tab))
+                   :command (lambda () (interactive) (+performance/watch-select-tab tab))
+                   :primary (eq tab +performance--tab-state)))
+           '(overview processes buffers hooks activity noema)))
+  (insert "\n\n"))
+
 (defun +performance/watch-refresh ()
-  "Refresh the performance watch board."
+  "Refresh the current Performance Watch section."
   (interactive)
-  (unless (or (derived-mode-p '+performance-watch-mode)
-              +performance--view-state)
+  (unless (derived-mode-p '+performance-watch-mode)
     (user-error "Not in a performance watch buffer"))
-  (let* ((inhibit-read-only t)
-         (selected-buffer (if (buffer-live-p +performance--inspected-buffer)
-                              +performance--inspected-buffer
-                            (current-buffer)))
-         (sample (+performance--sample)))
-    (setq-local +performance--last-sample sample)
-    (when +performance--recording
-      (+performance/save-record sample))
-    (if +performance--view-state
-        (etaf-set-value
-         +performance--view-state
-         (+performance--ui-snapshot sample selected-buffer))
-      (erase-buffer)
-      (+performance--insert-report sample selected-buffer)
-      (goto-char (point-min)))
-    (when (and +performance--tab-state
-               (eq (etaf-value +performance--tab-state) 'processes)
-               +activity-board--state)
-      (+activity-board/refresh))))
-
-(defun +performance--section-body (render)
-  "Capture the body of a legacy section produced by RENDER."
-  (with-temp-buffer
-    (let ((+performance--capture-buffer (current-buffer)))
-      (funcall render)
-      (goto-char (point-min))
-      (forward-line 1)
-      (string-trim-right
-       (buffer-substring-no-properties (point) (point-max))))))
-
-(defun +performance--ui-snapshot (sample inspected-buffer)
-  "Create the ETAF page snapshot from SAMPLE and INSPECTED-BUFFER."
-  (let ((definitions
-         (list
-          (list 'overview 'overview "Overview"
-                (lambda () (+performance--insert-overview sample)))
-          (list 'os 'overview "OS Process Metrics"
-                #'+performance--insert-os-processes)
-          (list 'toolchain 'overview "Toolchain Memory"
-                #'+performance--insert-toolchain-memory)
-          (list 'runtime 'overview "Emacs Runtime"
-                #'+performance--insert-emacs-summary)
-          (list 'emacs-processes 'processes "Emacs Process List"
-                #'+performance--insert-emacs-processes)
-          (list 'noema 'noema "Noema"
-                (lambda () (+performance--insert-noema sample)))
-          (list 'largest 'buffers "Largest Buffers"
-                #'+performance--insert-buffer-hotspots)
-          (list 'hooks 'hooks "Hook Table"
-                (lambda () (+performance--insert-hook-table
-                            inspected-buffer)))
-          (list 'timers 'hooks "Timers"
-                (lambda () (+performance--insert-timer-summary
-                            "Timers" timer-list)))
-          (list 'idle-timers 'hooks "Idle Timers"
-                (lambda () (+performance--insert-timer-summary
-                            "Idle Timers" timer-idle-list))))))
-    (list :summary
-          (format "Inspecting: %s   Updated: %s   ·   auto %s   rec %s"
-                  (if (buffer-live-p inspected-buffer)
-                      (buffer-name inspected-buffer) "-")
-                  (plist-get sample :timestamp)
-                  (if (timerp +performance--auto-refresh-timer) "on" "off")
-                  (if +performance--recording "on" "off"))
-          :auto (timerp +performance--auto-refresh-timer)
-          :recording +performance--recording
-          :buffer-rows (when (and +performance--tab-state
-                                  (eq (etaf-value +performance--tab-state)
-                                      'buffers))
-                         (+performance--buffer-rows))
-          :sections
-          (mapcar
-           (lambda (definition)
-             (list :key (nth 0 definition)
-                   :tab (nth 1 definition)
-                   :title (nth 2 definition)
-                   :body (+performance--section-body
-                          (nth 3 definition))))
-           definitions))))
+  (if (eq +performance--tab-state 'activity)
+      (+activity-board--classic-refresh #'+performance--insert-tabs)
+    (let ((sample (+performance--sample))
+          (inspected (if (buffer-live-p +performance--inspected-buffer)
+                         +performance--inspected-buffer
+                       (current-buffer))))
+      (setq-local +performance--last-sample sample)
+      (when +performance--recording (+performance/save-record sample))
+      (if (eq +performance--tab-state 'processes)
+          (+activity-board--classic-refresh
+           (lambda ()
+             (+performance--insert-tabs)
+             (+performance--insert-emacs-processes)))
+        (aaron-ui-board-render
+         (lambda ()
+           (+performance--insert-tabs)
+           (+performance--insert-header sample inspected)
+           (pcase +performance--tab-state
+             ('buffers (+performance--insert-buffer-rows))
+             ('hooks (+performance--insert-hook-table inspected)
+                     (+performance--insert-timer-summary "Timers" timer-list)
+                     (+performance--insert-timer-summary "Idle Timers" timer-idle-list))
+             ('noema (+performance--insert-noema sample)
+                     (aaron-ui-board-insert-actions
+                      '((:label "Wiki" :command +performance/noema-open-wiki)
+                        (:label "Agenda" :command +performance/noema-open-agenda)
+                        (:label "Stop host" :command +performance/noema-stop-host))))
+             (_ (+performance--insert-overview sample)
+                (+performance--insert-os-processes)
+                (+performance--insert-toolchain-memory)
+                (+performance--insert-emacs-summary)))))))))
 
 (defun +performance--insert-header (sample inspected-buffer)
   "Insert board usage and metadata for SAMPLE inspecting INSPECTED-BUFFER."
@@ -965,8 +885,7 @@ This samples once and does not mutate or display the performance board."
 (defun +performance/watch-toggle-auto-refresh ()
   "Toggle automatic refresh for the current performance watch buffer."
   (interactive)
-  (unless (or (derived-mode-p '+performance-watch-mode)
-              +performance--view-state)
+  (unless (derived-mode-p '+performance-watch-mode)
     (user-error "Not in a performance watch buffer"))
   (if (timerp +performance--auto-refresh-timer)
       (progn
@@ -998,8 +917,7 @@ This samples once and does not mutate or display the performance board."
          (stats (garbage-collect))
          (elapsed (- (float-time) start))
          (after (+performance--self-process-sample)))
-    (when (or (derived-mode-p '+performance-watch-mode)
-              +performance--view-state)
+    (when (derived-mode-p '+performance-watch-mode)
       (+performance/watch-refresh))
     (message "GC %.3fs; RSS %s -> %s; %d statistic rows"
              elapsed
@@ -1008,34 +926,18 @@ This samples once and does not mutate or display the performance board."
              (length stats))))
 
 (defun +performance/copy-page ()
-  "Copy the full current performance page to the kill ring."
+  "Copy the full performance report to the kill ring."
   (interactive)
-  (let ((text
-         (cond
-          (+performance--view-state
-           ;; The Activity tab shows without ever sampling this page.
-           (let ((sample (or +performance--last-sample
-                             (+performance--sample)))
-                 (inspected (and (buffer-live-p +performance--inspected-buffer)
-                                 +performance--inspected-buffer))
-                 (auto +performance--auto-refresh-timer)
-                 (recording +performance--recording))
-             (with-temp-buffer
-               (setq-local +performance--auto-refresh-timer auto
-                           +performance--recording recording)
-               (+performance--insert-report sample inspected)
-               (buffer-substring-no-properties (point-min) (point-max)))))
-          ((derived-mode-p '+performance-watch-mode)
-           (buffer-substring-no-properties (point-min) (point-max)))
-          (t (+performance-report-string (current-buffer))))))
+  (let ((text (+performance-report-string
+               (or (and (buffer-live-p +performance--inspected-buffer)
+                        +performance--inspected-buffer)
+                   (current-buffer)))))
     (kill-new text)
     (message "Copied performance report (%d chars)" (length text))))
 
 (defun +performance--selected-buffer ()
-  "Return the live buffer under monitor focus."
-  (let* ((ref (etaf-focused-host-ref))
-         (buffer (and +performance--buffer-entries
-                      (gethash ref +performance--buffer-entries))))
+  "Return the live monitor buffer at point."
+  (let ((buffer (get-text-property (point) '+performance-buffer)))
     (unless (buffer-live-p buffer)
       (user-error "No live buffer selected"))
     buffer))
@@ -1086,8 +988,8 @@ This samples once and does not mutate or display the performance board."
       (kill-buffer buffer)
       (+performance/watch-refresh-current))))
 
-(defun +performance--context-item (label owner ref command &optional buffer)
-  "Create a menu item LABEL for COMMAND on OWNER's row REF or BUFFER."
+(defun +performance--context-item (label owner row command &optional buffer)
+  "Create a menu item LABEL for COMMAND on OWNER's ROW or BUFFER."
   (vector
    label
    (lambda ()
@@ -1097,13 +999,12 @@ This samples once and does not mutate or display the performance board."
      (with-current-buffer owner
        (if buffer
            (progn
-             (unless (buffer-live-p buffer)
-               (user-error "Buffer has ended"))
+             (unless (buffer-live-p buffer) (user-error "Buffer has ended"))
              (funcall command buffer))
-         (unless (and (hash-table-p +activity-board--entries)
-                      (gethash ref +activity-board--entries))
-           (user-error "Task has ended"))
-         (etaf-focus (etaf-runtime-for-buffer owner) ref)
+         (unless (and (marker-position (car row))
+                      (eq (cdr row) (+activity-board--selected-entry (car row))))
+           (user-error "The task row is no longer available"))
+         (goto-char (car row))
          (call-interactively command))))
    t))
 
@@ -1114,23 +1015,11 @@ This samples once and does not mutate or display the performance board."
               (eq (event-basic-type last-input-event) 'mouse-3)
               last-input-event)))
   (require 'ui/activity/config)
-  (let* ((runtime (etaf-runtime-for-buffer (current-buffer)))
-         (position (and event (posn-point (event-start event))))
-         (row-p (lambda (candidate)
-                  (or (and (hash-table-p +performance--buffer-entries)
-                           (gethash candidate +performance--buffer-entries))
-                      (and (hash-table-p +activity-board--entries)
-                           (gethash candidate +activity-board--entries)))))
-         (focused (and (not event) (etaf-focused-host-ref)))
-         (ref (and runtime
-                   (or (and focused (funcall row-p focused) focused)
-                       (etaf-host-ref-at
-                        runtime (if (integerp position) position (point))
-                        row-p))))
-         (buffer (and ref (hash-table-p +performance--buffer-entries)
-                      (gethash ref +performance--buffer-entries)))
-         (entry (and ref (hash-table-p +activity-board--entries)
-                     (gethash ref +activity-board--entries)))
+  (let* ((clicked (and event (posn-point (event-start event))))
+         (position (if (integerp clicked) clicked (point)))
+         (buffer (get-text-property position '+performance-buffer))
+         (entry (+activity-board--selected-entry position))
+         (ref (and entry (cons (copy-marker position) entry)))
          (output (or buffer
                      (and (processp entry)
                           (+activity-board--process-buffer entry))
@@ -1212,68 +1101,32 @@ This samples once and does not mutate or display the performance board."
            (aaron-ui-float-available-p))
       (aaron-ui-float-show buffer :key 'performance-watch :title "监控"
                            :width '(fraction 0.8) :height '(fraction 0.8)
-                           :owned t :on-hide #'+performance--float-hidden)
+                           :kill-on-close t :on-hide #'+performance--float-hidden)
     (pop-to-buffer buffer)))
 
 (defun +performance/watch (&optional tab)
   "Open the shared monitor, optionally selecting TAB."
   (interactive)
   (require 'ui/activity/config)
-  (require 'aaron-ui-performance)
-  (let* ((inspected-buffer (if (eq (current-buffer)
-                                   (get-buffer +performance-buffer-name))
+  (let* ((inspected-buffer (if (derived-mode-p '+performance-watch-mode)
                                +performance--inspected-buffer
                              (current-buffer)))
          (existing (get-buffer +performance-buffer-name))
          (buffer (or existing (get-buffer-create +performance-buffer-name))))
-    (condition-case error
+    (condition-case err
         (progn
           (with-current-buffer buffer
-            (unless (and (etaf-runtime-for-buffer buffer)
-                         +performance--activity-state)
-              (when-let* ((runtime (etaf-runtime-for-buffer buffer)))
-                (etaf-unmount runtime))
-              ;; The page's keys are minor-mode maps, which Evil's normal
-              ;; state would shadow (`j' moving a line instead of a row).
-              ;; The board's own major mode starts Evil in Emacs state.
-              ;; Enter it before mounting: a major mode resets locals.
-              (unless (derived-mode-p '+performance-watch-mode)
-                (+performance-watch-mode))
-              (let ((view-state (etaf-ref nil))
-                    (tab-state (etaf-ref 'overview))
-                    (activity-state (etaf-ref nil)))
-                (aaron-ui-etaf-mount-graphics
-                 buffer (aaron-ui-performance-view view-state tab-state
-                                                   activity-state buffer))
-                (setq-local +performance--view-state view-state
-                            +performance--tab-state tab-state
-                            +performance--activity-state activity-state
-                            +activity-board--state activity-state)
-                (+performance-watch-keys-mode 1)
-                (add-hook 'kill-buffer-hook #'+performance-watch-cleanup nil t)
-                (add-hook 'kill-buffer-hook #'+activity-board--cleanup nil t)))
+            (unless (derived-mode-p '+performance-watch-mode)
+              (+performance-watch-mode)
+              (+performance-watch-keys-mode 1)
+              (add-hook 'kill-buffer-hook #'+performance-watch-cleanup nil t)
+              (add-hook 'kill-buffer-hook #'+activity-board--cleanup nil t))
             (setq-local +performance--inspected-buffer inspected-buffer)
             (+performance/watch-select-tab (or tab 'overview)))
           (+performance-watch-display-buffer buffer))
       (error
-       (unless existing
-         (when (buffer-live-p buffer)
-           (kill-buffer buffer)))
-       (signal (car error) (cdr error))))))
-
-(defun +performance--theme-changed (&rest _)
-  "Repaint the ETAF Performance Watch after a theme change."
-  (when-let* ((buffer (get-buffer +performance-buffer-name)))
-    (with-current-buffer buffer
-      (when +performance--view-state
-        (etaf-update-value
-         +performance--view-state
-         (lambda (snapshot)
-           (plist-put (copy-sequence snapshot) :theme-revision
-                      (1+ (or (plist-get snapshot :theme-revision)
-                              0)))))))))
-
-(add-hook 'after-load-theme-hook #'+performance--theme-changed)
+       (unless existing (when (buffer-live-p buffer) (kill-buffer buffer)))
+       (signal (car err) (cdr err))))))
 
 (define-leader-key!
   "h p" '(:def +performance/watch :which-key "performance watch"))

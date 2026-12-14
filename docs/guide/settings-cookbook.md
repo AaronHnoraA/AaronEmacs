@@ -654,7 +654,7 @@ Neomacs 的差异都收在 `lisp/os/neomacs/config.el` 一个边界里：
 文件：
 
 - [lisp/ui/activity/config.el](../../lisp/ui/activity/config.el) —— 指示器、分类、注册表、板面数据与动作
-- [lisp/core/aaron-ui/aaron-ui-activity.el](../../lisp/core/aaron-ui/aaron-ui-activity.el) —— Activity 的 ETAF 整页布局；继续取 Aaron UI 色板和原有图标
+- [lisp/core/aaron-ui/aaron-ui-board.el](../../lisp/core/aaron-ui/aaron-ui-board.el) 提供 Activity 使用的原生 Board 布局、色板和图标
 - [lisp/noema/activity/config.el](../../lisp/noema/activity/config.el) —— Noema Core task / agent 工作快照与原生取消
 - [assets/activity/](../../assets/activity) —— 皮卡丘的 XPM 帧和画它的脚本
 
@@ -681,25 +681,22 @@ Neomacs 的差异都收在 `lisp/os/neomacs/config.el` 一个边界里：
 两条不要踩的线：
 
 - **不要在 `+activity-mode-line-text` 里做任何扫描。** 它在每个窗口每次 redisplay
-  都会跑，只能读 `+activity--count` 和 `+activity--frame-index` 两个缓存值。
+  都会跑，只读取已缓存的任务数、帧下标和原生图像。动画走独立的帧时钟。
 - **不要靠进程名或命令行判断是不是任务。** 任务身份一律由已有的 owner 注册表认领，
   否则每加一个工具就要多一条正则。
 - **不要把 `process-attributes` 放进渲染路径。** 它是每进程一次系统调用。现在只有两处
   调用它：`d` 的详情页，和某进程首次出现时取真实启动时间（之后缓存在弱键表里）。
-- **Activity 的 ETAF 页继续用 `j/n` 下移、`k/p` 上移、`RET` 打开。**
-  这些键在 `+activity-board-keys-mode-map` 中路由到 ETAF 焦点；停止类操作
-  仍放在 `x`/`i`/`X`，不要占用导航键。其他 Aaron UI board 的映射不变。
+- **Activity 用 `j/n` 下移、`k/p` 上移、`RET` 打开。**
+  停止类操作使用 `x`/`i`/`X`。原生 Board 通过行的文本属性找到对应的任务。
 - **不要在板面里重写原生管理器。** `list-processes` / `list-timers` / `list-threads` /
   `proced` / `memory-report` 各自更称职，板面只负责分组、动作和跳转。
-- **ETAF 行以稳定 `:ref` 对应原进程或任务。** 快捷键从当前焦点取对象，
-  不依赖文本属性；其他旧 board 继续遵守原来的行内映射规则。
 - **provider 只读缓存,轮询走异步 API。** Noema 的 agent 状态由 ACP boundary 提供,
   Core task 由已有 `tasks:list` / `tasks:cancel` 接口提供,不要猜子进程命令行。
 
 终端下没有图形界面，指示器自动降级为颜文字；`+activity-frame-sets` 里一个帧集的
 `:frames` 字符串必须等宽，否则 mode line 每帧都会抖。
 
-改动后运行 `make activity-test` 验证任务生命周期、Noema 快照、动画和 ETAF 键盘操作;
+改动后运行 `make activity-test` 验证任务生命周期、Noema 快照、动画和键盘操作。
 共享 board 的键盘回归也包含在 `make ui-test` 里。
 
 ## 改启动 Dashboard 的内容或顺序
@@ -714,13 +711,9 @@ host。请求共用一次 15 秒超时，失败显示可点击的 `[retry]`，�
 
 ## 新建交互界面或浮窗
 
-新的 Emacs 自建交互页优先使用 ETAF View 和 ETAF UI 公开组件；在顶层 Component
-的 `:setup` 中调用 `(aaron-ui-etaf-provide-theme)`，继承 Aaron 主题色，
-并让浮窗边框与顶栏使用同一色板。普通 View 使用 `etaf-mount`，需要 EGFX
-时调用 `aaron-ui-etaf-mount-graphics`。小型上下文界面通过 `aaron-ui-float-show-view`
-打开，在 GUI 中取得独立浮窗；
-TTY 入口要退回普通 buffer 或原生命令。用
-`M-x aaron-ui-etaf-preview` 查看主题下的控件实例。设计规则和生命周期见
+复杂 GUI 使用 Flutter 组件，通过 `aaron-ui-flutter-open` 接入 EGFX。
+普通 buffer 可用 `aaron-ui-float-show` 打开为独立浮窗。TTY 使用普通 buffer
+或原生命令。设计规则和生命周期见
 [elegant-ui.md](../design/elegant-ui.md)，实现范例见 [dev-guide.md](dev-guide.md) §10。
 
 Dashboard 的 `[config]` 或 `config-dispatch` 的 `c` 打开原生 Config

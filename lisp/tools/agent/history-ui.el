@@ -1,11 +1,9 @@
-;;; tools/agent/history-ui.el --- ETAF reader for saved conversations -*- lexical-binding: t; -*-
+;;; tools/agent/history-ui.el --- Native reader for saved conversations -*- lexical-binding: t; -*-
 
 (require 'tools/agent/history)
-(require 'aaron-ui-etaf)
-(require 'etaf-doc)
+(require 'button)
+(require 'markdown-mode)
 (require 'seq)
-
-(declare-function agent-shell-markdown--open-link "agent-shell-markdown" (url))
 
 (defconst +agent-history--view-initial 20)
 (defconst +agent-history--view-max-messages 40)
@@ -15,76 +13,68 @@
 (defvar-local +agent-history--view-index 0)
 (defvar-local +agent-history--view-cursors nil)
 (defvar-local +agent-history--view-page nil)
-(defvar-local +agent-history--preview-ref nil)
-
-(etaf-define-component +agent-history-preview (&key entry-ref)
-  "Display a bounded selection from the saved conversation."
-  :setup (aaron-ui-etaf-provide-theme)
-  :render
-  (pcase-let* ((`(,row . ,pages) (etaf-value entry-ref))
-               (title (replace-regexp-in-string "[\n\r\t ]+" " "
-                                               (or (plist-get row :title) "(untitled)")))
-               (messages (or (car pages)
-                             (when-let* ((prompt (plist-get row :prompt)))
-                               (list (cons "user" (truncate-string-to-width
-                                                   prompt +agent-history--message-chars nil nil "…")))))))
-    (etaf-view
-     (column :ref 'history-preview :width '(vw 100) :height '(vh 100)
-             :overflow 'scroll :padding '((lh 0.5) (ch 1)) :item-gap '(lh 0.5)
-       (etaf-label :text title :variant 'strong)
-       (etaf-label :text (format "%s · %s · %s" (plist-get row :agent)
-                                 (+agent-history--when (plist-get row :updated))
-                                 (or (plist-get row :cwd) "")) :variant 'muted)
-       (expr (mapcar (lambda (message)
-                       (etaf-view
-                        (column :width 'stretch
-                          (etaf-label :text (if (equal (car message) "user") "You" "Agent") :variant 'strong)
-                          (box :width 'stretch :wrap-mode 'word
-                            (text (expr (cdr message)))))))
-                     messages))
-       (etaf-label :text (cond ((null (cdr pages)) "Start of conversation")
-                              ((>= (length messages) +agent-history--preview-max-messages)
-                               "Open the conversation for earlier messages")
-                              (t "Scroll for earlier messages"))
-                   :variant 'muted)))))
+(define-derived-mode +agent-history-preview-mode special-mode "History Preview"
+  "Show a bounded transcript while the history picker has focus."
+  (setq-local truncate-lines nil word-wrap t cursor-type nil)
+  (set-keymap-parent +agent-history-preview-mode-map +agent-history--preview-mouse-map))
 
 (defun +agent-history--publish-preview (&optional reset)
-  "Refresh the current picker preview.  With RESET, return to the top."
-  (let* ((entry +agent-history--preview-entry)
-         (snapshot (cons (car entry) (cons (cadr entry) (cddr entry))))
-         (runtime (etaf-runtime-for-buffer (current-buffer))))
-    (if runtime
-        (etaf-set-value +agent-history--preview-ref snapshot)
-      (let ((ref (etaf-ref snapshot)))
-        (aaron-ui-etaf-mount-graphics
-         (current-buffer) (etaf-view (+agent-history-preview :entry-ref ref))
-         (list :viewport-width (* (frame-char-width) +agent-history--preview-width)
-               :viewport-height 18))
-        (setq-local +agent-history--preview-entry entry
-                    +agent-history--preview-ref ref)
-        (use-local-map (make-composed-keymap +agent-history--preview-mouse-map (current-local-map)))
-        (setq runtime (etaf-runtime-for-buffer (current-buffer)))))
-    (etaf-runtime-flush runtime)
-    (when reset (etaf-scroll-to runtime 'history-preview 'start))))
+  "Render the current picker entry.  With RESET, return to its beginning."
+  (pcase-let* ((`(,row . ,pages) +agent-history--preview-entry)
+               (messages (or (car pages)
+                             (when-let* ((prompt (plist-get row :prompt)))
+                               (list (cons "user" prompt)))))
+               (windows (get-buffer-window-list (current-buffer) nil t))
+               (starts (mapcar #'window-start windows)))
+    (unless (derived-mode-p '+agent-history-preview-mode)
+      (+agent-history-preview-mode)
+      (setq-local +agent-history--preview-entry (cons row pages)))
+    (let ((inhibit-read-only t))
+      (erase-buffer)
+      (insert (propertize (replace-regexp-in-string "[\n\r\t ]+" " "
+                                                   (or (plist-get row :title) "(untitled)"))
+                          'face 'bold) "\n")
+      (insert (format "%s · %s · %s\n\n" (plist-get row :agent)
+                      (+agent-history--when (plist-get row :updated))
+                      (or (plist-get row :cwd) "")))
+      (dolist (message messages)
+        (insert (propertize (if (equal (car message) "user") "You" "Agent") 'face 'bold)
+                "\n" (cdr message) "\n\n"))
+      (insert (cond ((null (cdr pages)) "Start of conversation")
+                    ((>= (length messages) +agent-history--preview-max-messages)
+                     "Open the conversation for earlier messages")
+                    (t "Scroll for earlier messages")))
+      (goto-char (point-min))
+      (cl-mapc (lambda (window start)
+                 (set-window-start window (if reset (point-min) (min start (point-max))) t))
+               windows starts))))
 
 (defun +agent-history--scroll-preview (lines)
-  "Scroll the picker preview by LINES and load older messages at its end."
-  (when-let* ((runtime (etaf-runtime-for-buffer (current-buffer)))
-              (node (etaf-runtime-host-node runtime 'history-preview)))
-    (let ((offset (etaf-scroll-by runtime 'history-preview lines))
-          (layout (ebox-node-layout node)))
-      (when (and (> lines 0) (>= offset (- (ebox-geo-ch layout) (ebox-geo-vh layout))))
+  "Scroll the preview window by LINES without taking picker focus."
+  (when-let* ((window (get-buffer-window (current-buffer) t)))
+    (save-excursion
+      (goto-char (window-start window))
+      (vertical-motion lines window)
+      (set-window-start window (point) t)
+      (when (and (> lines 0)
+                 (save-excursion
+                   (vertical-motion (window-body-height window) window)
+                   (eobp)))
         (+agent-history--preview-more)))))
 
 (defun +agent-history--unmount-preview ()
-  "Release the picker Runtime and clear its retained data."
-  (when-let* ((runtime (etaf-runtime-for-buffer (current-buffer))))
-    (etaf-unmount runtime))
-  (setq +agent-history--preview-ref nil)
+  "Clear the reusable picker buffer."
   (let ((inhibit-read-only t)) (erase-buffer)))
 
+(defvar-keymap +agent-history-view-mode-map
+  "<" #'+agent-history/view-earlier
+  ">" #'+agent-history/view-newer
+  "r" #'+agent-history/view-resume
+  "o" #'+agent-history/view-transcript
+  "q" #'+agent-history--reader-close)
+
 (define-minor-mode +agent-history-view-mode
-  "Read a saved Agent Shell conversation in ETAF."
+  "Navigate saved Agent Shell conversations."
   :lighter " History")
 
 (defun +agent-history--read-view-page (row cursor count)
@@ -108,16 +98,32 @@
 (defun +agent-history--set-view-page (index cursor count)
   "Load INDEX at CURSOR into the current reader, aiming for COUNT messages."
   (pcase-let* ((`(,messages . ,next) (+agent-history--read-view-page +agent-history--view-row cursor count))
-                (entries (mapcar (lambda (message)
-                                   (cons (if (equal (car message) "user") "You" "Agent")
-                                         (etaf-doc-markdown-parse (cdr message))))
-                                 messages)))
-    (setq +agent-history--view-index index +agent-history--view-next next)
-    (etaf-set-value +agent-history--view-page
-                    (list :index index :entries entries :older next
-                          :markdown (mapconcat (lambda (message) (cdr message)) messages "\n\n")))
-    (when-let* ((runtime (etaf-runtime-for-buffer (current-buffer))))
-      (etaf-runtime-flush runtime))))
+               (markdown (mapconcat #'cdr messages "\n\n"))
+               (inhibit-read-only t))
+    (setq +agent-history--view-index index +agent-history--view-next next
+          +agent-history--view-page (list :index index :entries messages :older next :markdown markdown))
+    (erase-buffer)
+    (insert (propertize (or (plist-get +agent-history--view-row :title)
+                            (plist-get +agent-history--view-row :id)) 'face 'bold) "\n")
+    (dolist (action (list (and next '("Older" . +agent-history/view-earlier))
+                          (and (> index 0) '("Newer" . +agent-history/view-newer))
+                          '("Resume" . +agent-history/view-resume)
+                          '("Source" . +agent-history/view-transcript)
+                          '("Copy page" . +agent-history--copy-page)))
+      (when action
+        (insert-text-button (car action) 'action (lambda (_) (funcall (cdr action))))
+        (insert "  ")))
+    (insert "\n\n")
+    (dolist (message messages)
+      (insert "## " (if (equal (car message) "user") "You" "Agent")
+              "\n\n" (cdr message) "\n\n"))
+    (goto-char (point-min))
+    (dolist (window (get-buffer-window-list (current-buffer) nil t))
+      (set-window-start window (point-min) t))))
+
+(defun +agent-history--copy-page ()
+  "Copy the Markdown for the displayed page."
+  (kill-new (plist-get +agent-history--view-page :markdown)))
 
 (defun +agent-history/view-earlier (&optional count)
   "Open the next older page of COUNT messages in this reader."
@@ -162,50 +168,8 @@
   (interactive)
   (quit-window t))
 
-(etaf-define-component +agent-history-reader (&key row page-ref directory)
-  "Render one saved conversation page, using the same palette as live chat."
-  :setup (aaron-ui-etaf-provide-theme)
-  :render
-  (let ((page (etaf-value page-ref)))
-    (etaf-view
-     (flex :flex-direction 'column :width '(vw 100) :height '(vh 100)
-           :overflow 'hidden :align-items 'center
-           :keys '(("<" +agent-history/view-earlier) (">" +agent-history/view-newer)
-                   ("r" +agent-history/view-resume) ("o" +agent-history/view-transcript)
-                   ("q" +agent-history--reader-close))
-       (column :width 'stretch :padding '((lh 0.5) (ch 2))
-               :bgcolor (aaron-ui-color 'bg-panel) :flex-shrink 0
-         (etaf-label :text (or (plist-get row :title) (plist-get row :id)) :variant 'strong)
-         (row :item-gap '(ch 1) :width 'stretch
-           (etaf-button :label "Older" :disabled (not (plist-get page :older))
-                        :on-press #'+agent-history/view-earlier)
-           (etaf-button :label "Newer" :disabled (zerop (plist-get page :index))
-                        :on-press #'+agent-history/view-newer)
-           (etaf-button :label "Resume" :variant 'primary :on-press #'+agent-history/view-resume)
-           (etaf-button :label "Source" :variant 'ghost :on-press #'+agent-history/view-transcript)
-           (etaf-button :label "Copy page" :variant 'ghost
-                        :on-press (lambda () (kill-new (plist-get page :markdown))))))
-       (column :ref 'saved-transcript :key (plist-get page :index) :width 'stretch :max-width '(ch 94)
-               :overflow 'scroll :min-height '(lh 1) :flex-grow 1 :flex-basis '(px 0)
-               :padding '((lh 0.5) (ch 1)) :item-gap '(lh 0.6)
-         (expr
-          (mapcar (lambda (entry)
-                    (etaf-view
-                     (column :width 'stretch
-                       (etaf-label :text (car entry) :variant 'strong)
-                       (expr (let ((doc (cdr entry)))
-                               (etaf-doc-markdown-view-blocks
-                                (plist-get doc :children)
-                                (list :features (plist-get doc :features)
-                                      :palette (aaron-ui-etaf-markdown-palette)
-                                      :open-link (lambda (url)
-                                                   (let ((default-directory directory))
-                                                     (agent-shell-markdown--open-link
-                                                      (aaron-ui-etaf-decode-link url)))))))))))
-                  (plist-get page :entries))))))))
-
 (defun +agent-history-view (row)
-  "Open the saved conversation ROW in a read-only ETAF view."
+  "Open the saved conversation ROW in a read-only Markdown buffer."
   (let* ((title (replace-regexp-in-string "[\n\r\t ]+" " " (or (plist-get row :title) (plist-get row :id))))
          (name (format "*History: %s*" (truncate-string-to-width title 48 nil nil "…")))
          (existing (get-buffer name))
@@ -215,23 +179,16 @@
          (directory (+agent-history--directory row default-directory)))
     (pop-to-buffer buffer)
     (with-current-buffer buffer
-      (unless (and (etaf-runtime-for-buffer buffer) (equal row +agent-history--view-row))
-        (let* ((cursor (or (when-let* ((file (plist-get row :file)))
-                             (ignore-errors (file-attribute-size (file-attributes file))))
-                           t))
-               (page (etaf-ref nil))
-               (view (etaf-view (+agent-history-reader :row row :page-ref page :directory directory))))
-          (setq-local +agent-history--view-row row +agent-history--view-page page)
-          (+agent-history--set-view-page 0 cursor +agent-history--view-initial)
-          (let ((next +agent-history--view-next))
-            (aaron-ui-etaf-mount-graphics buffer view '(:text-selection t))
-            ;; Mount uses ETAF's major mode, which clears the reader locals.
-            (setq-local default-directory directory
-                        +agent-history--view-row row +agent-history--view-page page
-                        +agent-history--view-next next
-                        +agent-history--view-cursors (list (cons cursor +agent-history--view-initial))
-                        +agent-history--view-index 0))
-          (+agent-history-view-mode 1))))
+      (unless (and +agent-history-view-mode (equal row +agent-history--view-row))
+        (let ((cursor (or (when-let* ((file (plist-get row :file)))
+                            (ignore-errors (file-attribute-size (file-attributes file))))
+                          t)))
+          (markdown-view-mode)
+          (setq-local default-directory directory
+                      +agent-history--view-row row
+                      +agent-history--view-cursors (list (cons cursor +agent-history--view-initial)))
+          (+agent-history-view-mode 1)
+          (+agent-history--set-view-page 0 cursor +agent-history--view-initial))))
     buffer))
 
 (provide 'tools/agent/history-ui)

@@ -1,0 +1,19 @@
+#!/bin/sh
+# Build the local Metal changes against the installed EGFX 0.2.1 source.
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+[ "$(uname -s)" = Darwin ] || { printf '%s\n' 'The local EGFX build targets macOS Metal.' >&2; exit 1; }
+source_dir="$root/elpa/egfx-0.2.1/native"
+[ -r "$source_dir/Makefile" ] || { printf 'Missing EGFX 0.2.1 sources at %s\n' "$source_dir" >&2; exit 1; }
+destination="$root/var/egfx-native/0.2.1"
+mkdir -p "$destination"
+staging=$(mktemp -d "$destination/build.XXXXXXXX")
+trap 'rm -rf -- "$staging"' EXIT
+trap 'exit 1' HUP INT TERM
+cp -R "$source_dir" "$staging/native"
+(cd "$staging" && git apply "$root/config/egfx-retained-atlas.patch" "$root/config/egfx-mapped-pixels.patch" \
+  "$root/config/egfx-window-visibility.patch")
+make -C "$staging/native" -j2 EMACS="${EMACS:-emacs}"
+module="$destination/egfx-core-$(uname -m).dylib"
+mv -f "$staging/native/egfx-core.dylib" "$module"
+printf '%s\n' "$module"

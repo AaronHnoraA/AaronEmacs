@@ -13,8 +13,10 @@
 
 (defun agent-queue-gui-e2e--enter-panel ()
   (select-window (aaron-ui-float-content-window (agent-queue-gui-e2e--panel)))
-  (etaf-runtime-flush (etaf-runtime-for-buffer (current-buffer)))
-  (buffer-substring-no-properties (point-min) (point-max)))
+  (when +agent-queue--flutter
+    (let ((session +agent-queue--flutter))
+      (agent-flow-e2e--wait (lambda () (> (emacs-flutter-session-displayed session) 0)))))
+  (+agent-queue--snapshot))
 
 (defun agent-queue-gui-e2e-run ()
   "Return a bounded report from a GUI frame and a real ACP client."
@@ -25,7 +27,7 @@
          (agent-shell-confirm-interrupt nil)
          (+agent-acp-notify-function nil)
          (source (get-buffer-create "Queue GUI source"))
-         agent waiting result)
+         agent waiting result presentation)
     (unwind-protect
         (progn
           (set-frame-size nil 150 48)
@@ -47,11 +49,31 @@
             ;; Open it from the editor through the real prefix.
             (agent-queue-gui-e2e--key "C-c A q")
             (should (aaron-ui-float-visible-p (agent-queue-gui-e2e--panel)))
-            (let ((text (agent-queue-gui-e2e--enter-panel)))
+            (let ((snapshot (agent-queue-gui-e2e--enter-panel)))
               (should (frame-parent (selected-frame)))
-              (should (string-match-p "alpha prompt" text))
-              (should (string-match-p "gamma prompt" text))
-              (should (string-match-p "held" text)))
+              (when (aaron-ui-flutter-available-p) (should +agent-queue--flutter))
+              (setq presentation (and +agent-queue--flutter
+                                      (emacs-flutter-session-presentation +agent-queue--flutter)))
+              (when +agent-queue--flutter
+                (should (memq presentation '(emacs-canvas native-gpu)))
+                (should (eq (plist-get (egfx-canvas-info emacs-flutter-egfx--canvas) :backend) presentation))
+                (let ((parent (frame-parent (selected-frame))))
+                  (should (<= (frame-text-width) (* 70 (frame-char-width parent))))
+                  (should (<= (frame-text-height) (* 22 (frame-char-height parent))))))
+              (when (eq presentation 'emacs-canvas)
+                (should (= (plist-get (cdr emacs-flutter-canvas--image) :scale)
+                           (/ 1.0 (frame-scale-factor)))))
+              (should (equal (plist-get snapshot :items) ["alpha prompt" "beta prompt" "gamma prompt"]))
+              (should (= (plist-get snapshot :held) 3)))
+            (when +agent-queue--flutter
+              (let ((buffer (current-buffer)))
+                (agent-flow-e2e--wait
+                 (lambda ()
+                   (with-current-buffer buffer
+                     (or (= +agent-queue--selected 1)
+                         (progn (emacs-flutter-click-at +agent-queue--flutter 38 182) nil)))))
+                (agent-queue-gui-e2e--key "k")
+                (should (= +agent-queue--selected 0))))
             (agent-queue-gui-e2e--key "j")
             (should (= +agent-queue--selected 1))
             (agent-queue-gui-e2e--key "K")
@@ -67,11 +89,21 @@
             (agent-queue-gui-e2e--key "C-c A S")
             (let ((panel (aaron-ui-float-panel-for-buffer (get-buffer +agent-manager-buffer-name))))
               (select-window (aaron-ui-float-content-window panel))
-              (etaf-runtime-flush (etaf-runtime-for-buffer (current-buffer)))
-              (let ((text (buffer-substring-no-properties (point-min) (point-max))))
-                (should (string-match-p "2 queued (2 held)" text))
-                ;; The provider's title says what the session is about.
-                (should (string-match-p "fixture-1" text)))
+              (let* ((parent (frame-parent (selected-frame)))
+                     (width (frame-text-width))
+                     (height (frame-text-height)))
+                (should (<= width (* 96 (frame-char-width parent))))
+                (should (<= height (* 30 (frame-char-height parent))))
+                (aaron-ui-float-toggle-size panel)
+                (should (> (frame-text-width) width))
+                (should (> (frame-text-height) height))
+                (aaron-ui-float-toggle-size panel)
+                (should (= (frame-text-width) width))
+                (should (= (frame-text-height) height)))
+              (let ((snapshot (seq-find (lambda (candidate) (eq (plist-get candidate :buffer) agent))
+                                        (plist-get +agent-manager--model :sessions))))
+                (should (string-match-p "2 queued (2 held)" (+agent-manager--status-line snapshot)))
+                (should (string-match-p "fixture-1" (+agent-manager--activity snapshot))))
               (agent-queue-gui-e2e--key "Q")
               (should-not (aaron-ui-float-visible-p panel)))
             (agent-queue-gui-e2e--enter-panel)
@@ -98,10 +130,12 @@
                                    :buffer)
                         waiting))
             (agent-queue-gui-e2e--key "C-c A j")
-            (should (eq (current-buffer) waiting))
-            (should (get-text-property (point) 'agent-shell-permission-button))
-            (setq result (list :passed t :native-child-frame t :open-from-prefix t
-                               :edit-keys t :return-origin t :manager-reports-queue t
+            (should (eq (+agent-view-session (current-buffer)) waiting))
+            (if (derived-mode-p '+agent-flutter-chat-draft-mode)
+                (should (+agent-flutter-chat-permissions +agent-flutter-chat--draft-owner))
+              (should (eq (window-buffer) waiting)))
+            (setq result (list :passed t :presentation presentation :native-child-frame t :open-from-prefix t
+                               :edit-keys t :compact-defaults t :return-origin t :manager-reports-queue t
                                :manager-entry t :resume-sends-once t :attention-lands-on-control t))))
       (when-let* ((buffer (get-buffer +agent-manager-buffer-name))) (kill-buffer buffer))
       (when-let* ((buffer (get-buffer +agent-queue-buffer-name))) (kill-buffer buffer))

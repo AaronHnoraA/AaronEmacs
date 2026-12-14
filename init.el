@@ -15,8 +15,7 @@
 
 ;; 包源要在任何安装逻辑之前设置好
 (setq package-archives
-      '(("etaf"   . "https://etaf.top/packages/")
-        ("egfx"   . "https://emacs-gfx.github.io/packages/")
+      '(("egfx"   . "https://emacs-gfx.github.io/packages/")
         ("melpa"  . "https://melpa.org/packages/")
         ("gnu"    . "https://elpa.gnu.org/packages/")
         ("nongnu" . "https://elpa.nongnu.org/nongnu/")

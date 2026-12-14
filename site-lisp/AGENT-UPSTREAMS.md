@@ -12,7 +12,7 @@ original licenses and preserve upstream tests when updating the sources.
 | `agent-shell/` | https://github.com/xenodium/agent-shell | upstream base `1cfb5697e8410485f317967c3c67a05d0eb0645f` (0.87.10), with local metadata, autoloads and the Aaron presentation integration |
 
 Keep generic Agent Shell fixes in `site-lisp/agent-shell/` when they belong
-to its implementation. Keep the ETAF view and local configuration in the
+to its implementation. Keep the Flutter chat and local configuration in the
 Emacs integration layer. The local Agent Shell fork keeps its execution
 buffer, protocol and transcript primitives. The former viewport renderer
 and graphical/text header implementations have been removed. The old

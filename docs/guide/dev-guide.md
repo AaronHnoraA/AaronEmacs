@@ -905,20 +905,16 @@ Citre 的 definition/reference fallback 也复用 `lsp-mode` 的 `xref-lsp`
 backend，然后才尝试 tags/global；它内置的 Eglot adapter 不在本配置的
 backend list 中。
 
-## 10. UI 开发：ETAF、ETAF UI 与只读 Board
+## 10. UI 开发：Flutter、原生缓冲区与只读 Board
 
-新的 Emacs 自建交互界面以 ETAF View、ref 和 Runtime 为默认结构，标准按钮、
-输入、状态、列表和浮层先查 ETAF UI 公开组件。顶层 Component 的 `:setup`
-用 `(aaron-ui-etaf-provide-theme)` 继承 Aaron 主题。用 `etaf-mount` 挂载
-一般页面，需要 EGFX 时调用 `aaron-ui-etaf-mount-graphics`，并验证文本降级。
-可编辑内容使用原生 Buffer，Portal 可直接承载既有 Web 和原生视图。
-`M-x aaron-ui-etaf-preview` 可查看控件，`M-x aaron-ui-starter-open` 可运行模板。
-小型上下文 View 可用 `aaron-ui-float-show-view` 放入独立浮窗；普通 buffer
-使用 `aaron-ui-float-show`，两者共用标题栏、隐藏和关闭；GUI 才支持子 frame，
-TTY 应有普通 buffer 或原生命令入口。Dashboard `[config]` 保留官方
-Customize 页面；`[docs]` 用 ETAF 文档浮窗读取本仓库的 Emacs、Noema 与
-配置文档地图，TTY 直接打开 Markdown。
-`config-manual-panel` 用 ETAF UI 的 Markdown 渲染器展示个人配置文档，
+复杂的图形界面通过 `aaron-ui-flutter-open` 接入 Flutter 组件。宿主经 EGFX
+显示，应用用明确的消息接口调用现有 Emacs 命令。编辑内容使用原生 buffer，
+现有 Web 和原生视图由 Portal 承载。`M-x aaron-ui-starter-open` 可查看原生
+Board 模板。`aaron-ui-float-show` 把普通 buffer 放进有标题栏的子 frame，
+关闭和隐藏由统一浮窗管理。TTY 使用普通 buffer 或原生命令入口。
+Dashboard `[config]` 打开官方 Customize，`[docs]` 在 Flutter 文档阅读器里
+打开 Emacs、Noema 与配置文档地图，TTY 直接打开 Markdown。
+`config-manual-panel` 在同一个阅读器里展示个人配置文档，
 官方 Emacs 手册由内置 Info 呈现。文档浮窗中的“Ask · 询问配置”调用已有
 Noema agent-shell → ACP 后端；问题在 minibuffer 输入，回复在回显区显示，
 不打开完整的 agent-shell 窗口。默认 Codex `gpt-6-luna` 模型可在 Config 的

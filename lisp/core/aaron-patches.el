@@ -119,5 +119,18 @@
 ;; `defvar-local' requires an explicit initial value on the older runtime.
 (defvar-local +noema-buffer-file-name nil)
 
+(defvar egfx--native-module-file)
+
+(with-eval-after-load 'egfx-core
+  (when (and (eq system-type 'darwin) (null egfx--native-module-file))
+    (when-let* ((source (locate-library "egfx.el" t))
+                ((equal (file-name-nondirectory (directory-file-name (file-name-directory source)))
+                        "egfx-0.2.1"))
+                (arch (if (string-prefix-p "aarch64-" system-configuration) "arm64" "x86_64"))
+                (module (locate-user-emacs-file
+                         (format "var/egfx-native/0.2.1/egfx-core-%s.dylib" arch)))
+                ((file-readable-p module)))
+      (setq egfx--native-module-file module))))
+
 (provide 'aaron-patches)
 ;;; core/aaron-patches.el ends here

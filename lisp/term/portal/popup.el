@@ -334,7 +334,7 @@ CURRENT is the currently displayed popup buffer."
         (+agent-acp--install-workspace-tabs buffer)
         (+portal-popup-agent-keys-mode 1))
       (+portal-popup-display-buffer buffer)
-      (+agent-gpu-chat-focus 'composer)
+      (+agent-view-focus-input)
       buffer)))
 
 (defalias '+portal/agent-shell #'+portal-popup/agent

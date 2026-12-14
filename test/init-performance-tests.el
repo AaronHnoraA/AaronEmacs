@@ -1,4 +1,4 @@
-;;; init-performance-tests.el --- Performance Watch ETAF regression -*- lexical-binding: t -*-
+;;; init-performance-tests.el --- Performance Watch regression -*- lexical-binding: t -*-
 
 (require 'ert)
 (require 'cl-lib)
@@ -14,8 +14,8 @@
 (defvar +activity-noema--tasks)
 (defvar +agent-activity--agents)
 
-(ert-deftest +performance-etaf-sections-and-report-stay-available ()
-  "The dedicated page uses ETAF tabs and keeps the full export."
+(ert-deftest +performance-sections-and-report-stay-available ()
+  "The dedicated page switches tabs and keeps the full export."
   (let ((source (generate-new-buffer " *performance source*"))
         (+performance-record-directory temporary-file-directory)
         board)
@@ -28,13 +28,13 @@
                      (lambda (buffer) (switch-to-buffer buffer))))
             (+performance/watch)
             (setq board (current-buffer))
-            (should (etaf-runtime-for-buffer board))
+            (should (derived-mode-p '+performance-watch-mode))
             (should (eq +performance--inspected-buffer source))
             (should (string-match-p "Emacs CPU" (buffer-string)))
             (call-interactively (key-binding "2"))
             (should (string-match-p "Emacs Process List" (buffer-string)))
             (+performance/watch-select-tab 'buffers)
-            (should (string-match-p "Largest Buffers" (buffer-string)))
+            (should (text-property-not-all (point-min) (point-max) '+performance-buffer nil))
             (+performance/watch-select-tab 'noema)
             (should (string-match-p "Queued host events" (buffer-string)))
             (+performance/watch-select-tab 'activity)
@@ -63,7 +63,7 @@
           (+performance-watch-display-buffer buffer)
           (should (eq (car shown) buffer))
           (should (eq (plist-get (cdr shown) :key) 'performance-watch))
-          (should (plist-get (cdr shown) :owned))
+          (should (plist-get (cdr shown) :kill-on-close))
           (should (functionp (plist-get (cdr shown) :on-hide))))
       (kill-buffer buffer))))
 
@@ -100,28 +100,18 @@
 
 (ert-deftest +performance-buffer-context-menu-exposes-management-actions ()
   "Focused buffer rows have open, close, and file actions."
-  (require 'etaf)
   (let ((source (generate-new-buffer "monitor-action-source"))
-        (board (generate-new-buffer " *monitor-action-board*"))
         menu)
     (unwind-protect
-        (with-current-buffer board
-          (let ((+performance--buffer-entries (make-hash-table :test #'eq))
-                (ref 'monitor-action-source))
-            (puthash ref source +performance--buffer-entries)
-            (cl-letf (((symbol-function 'etaf-runtime-for-buffer)
-                       (lambda (&rest _) t))
-                      ((symbol-function 'etaf-focused-host-ref)
-                       (lambda (&rest _) nil))
-                      ((symbol-function 'etaf-host-ref-at)
-                       (lambda (&rest _) ref))
-                      ((symbol-function 'popup-menu)
-                       (lambda (value &rest _) (setq menu value))))
-              (+performance/watch-context-menu)
-              (should (string-match-p "打开 buffer" (format "%S" menu)))
-              (should (string-match-p "关闭 buffer" (format "%S" menu))))))
-      (kill-buffer source)
-      (kill-buffer board))))
+        (with-temp-buffer
+          (insert (propertize "Source buffer" '+performance-buffer source))
+          (goto-char (point-min))
+          (cl-letf (((symbol-function 'popup-menu)
+                     (lambda (value &rest _) (setq menu value))))
+            (+performance/watch-context-menu)
+            (should (string-match-p "打开 buffer" (format "%S" menu)))
+            (should (string-match-p "关闭 buffer" (format "%S" menu)))))
+      (kill-buffer source))))
 
 (ert-deftest +performance-file-delete-confirms-path-and-unsaved-edits ()
   "Deleting a monitored file requires path and unsaved-edit confirmations."
@@ -181,12 +171,14 @@
         (metrics 0))
     (unwind-protect
         (with-current-buffer buffer
-          (setq-local +performance--tab-state (etaf-ref 'processes)
-                      +performance--auto-refresh-timer timer)
-          (cl-letf (((symbol-function '+activity-board/refresh)
-                     (lambda () (cl-incf activity)))
-                    ((symbol-function '+performance/watch-refresh)
-                     (lambda () (cl-incf metrics))))
+          (+performance-watch-mode)
+          (setq-local +performance--tab-state 'processes +performance--auto-refresh-timer timer)
+          (cl-letf (((symbol-function '+activity-board--classic-refresh)
+                     (lambda (header) (cl-incf activity)
+                       (let ((inhibit-read-only t)) (funcall header))))
+                    ((symbol-function '+performance--insert-emacs-processes)
+                     (lambda () (cl-incf metrics)))
+                    ((symbol-function '+performance--ps-lines) (lambda (&rest _) nil)))
             (+performance--auto-refresh-buffer buffer)
             (should (= activity 1))
             (should (= metrics 1))))

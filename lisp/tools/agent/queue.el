@@ -9,10 +9,13 @@
 ;;; Code:
 
 (require 'seq)
+(require 'aaron-ui-flutter)
 (require 'tools/agent/sessions)
-(require 'aaron-ui-etaf)
-(require 'tools/agent/ui)
 
+(declare-function emacs-flutter-deferred "emacs-flutter" (run))
+(declare-function emacs-flutter-request "emacs-flutter" (session method params callback &optional timeout))
+(declare-function emacs-flutter-session-buffer "emacs-flutter" (session))
+(declare-function emacs-flutter-session-ready "emacs-flutter" (session))
 (declare-function aaron-ui-float-show "aaron-ui-float" (buffer &rest options))
 (declare-function aaron-ui-float-available-p "aaron-ui-float" ())
 (declare-function aaron-ui-float-panel-for-buffer "aaron-ui-float" (buffer))
@@ -153,12 +156,13 @@ interrupting its work is a separate, explicit decision."
 
 (defvar-local +agent-queue--session nil "The agent buffer this panel shows.")
 (defvar-local +agent-queue--selected 0 "Index of the selected prompt.")
-(defvar-local +agent-queue--model nil)
+(defvar-local +agent-queue--flutter nil)
+(defvar-local +agent-queue--flutter-failed nil)
+(defvar-local +agent-queue--revision 0)
+(defvar-local +agent-queue--last-queue nil)
+(defvar-local +agent-queue--last-view nil)
 (defvar-local +agent-queue--origin nil)
-
-(defun +agent-queue--row-ref (index)
-  "Return the retained Host identity of row INDEX."
-  (intern (format "agent-queue-row-%d" index)))
+(defconst +agent-queue--page-size 100)
 
 (defun +agent-queue--session-live ()
   "Return the panel's session, or signal that it has ended."
@@ -173,27 +177,59 @@ interrupting its work is a separate, explicit decision."
                        (+agent-session-progress snapshot))
                  " · ")))
 
+(defun +agent-queue--same-items-p (first second)
+  "Whether FIRST and SECOND contain the same queued prompt objects in order."
+  (and (= (length first) (length second))
+       (cl-every #'eq first second)))
+
+(defun +agent-queue--snapshot ()
+  "Capture the visible queue and its revision for either renderer."
+  (let* ((session (+agent-queue--session-live))
+         (items (+agent-queue-items session))
+         (held (+agent-acp-held-prompt-count session))
+         (count (length items))
+         (selected (max 0 (min +agent-queue--selected (1- count))))
+         (start (* (/ selected +agent-queue--page-size) +agent-queue--page-size)))
+    (pcase-let ((`(,old-session ,old-held ,old-selected ,old-items) +agent-queue--last-queue))
+      (unless (and (eq session old-session) (eql held old-held) (eql selected old-selected)
+                   (+agent-queue--same-items-p items old-items))
+        (setq +agent-queue--last-queue (list session held selected (copy-sequence items)))
+        (cl-incf +agent-queue--revision)))
+    (setq +agent-queue--selected selected)
+    (list :items (vconcat (mapcar #'+agent-queue--preview
+                                 (seq-take (nthcdr start items) +agent-queue--page-size)))
+          :count count :start start :selected selected :held held
+          :revision +agent-queue--revision :title (+agent-acp--tab-label session)
+          :state (+agent-queue--state-line session)
+          :colors (aaron-ui-colors '((background . bg-base) (panel . bg-panel)
+                                    (text . fg-main) (muted . fg-muted) (accent . accent-blue)
+                                    (selection . bg-surface-strong) (warning . accent-yellow))))))
+
+(defun +agent-queue--preview (prompt)
+  "Return the bounded single-line preview of PROMPT."
+  (let* ((limit 180)
+         (truncated (> (length prompt) limit))
+         (text (if truncated (substring prompt 0 limit) prompt)))
+    (concat (replace-regexp-in-string "[ \t\n]+" " " text) (and truncated "…"))))
+
 (defun +agent-queue-refresh ()
   "Redraw the panel from the session's real queue."
   (interactive)
-  (when (and +agent-queue--model (+agent-acp-agent-buffer-p +agent-queue--session))
-    (let* ((session +agent-queue--session)
-           (items (+agent-queue-items session))
-           (count (length items)))
-      (setq +agent-queue--selected (max 0 (min +agent-queue--selected (1- count))))
-      (etaf-set-value +agent-queue--model
-                      (list :items items :selected +agent-queue--selected
-                            :held (+agent-acp-held-prompt-count session)
-                            :title (+agent-acp--tab-label session)
-                            :state (+agent-queue--state-line session))))))
-
-(defun +agent-queue--focus ()
-  "Keep keyboard focus on the selected row after a redraw."
-  (when-let* ((runtime (etaf-runtime-for-buffer (current-buffer)))
-              ((+agent-queue-items +agent-queue--session)))
-    (etaf-runtime-flush runtime)
-    (etaf-focus runtime (+agent-queue--row-ref +agent-queue--selected))
-    (etaf-scroll-into-view runtime (+agent-queue--row-ref +agent-queue--selected))))
+  (when (+agent-acp-agent-buffer-p +agent-queue--session)
+    (let ((snapshot (+agent-queue--snapshot)))
+      (if +agent-queue--flutter
+          (when (and (emacs-flutter-session-ready +agent-queue--flutter)
+                     (not (equal snapshot +agent-queue--last-view)))
+            (setq +agent-queue--last-view snapshot)
+            (let ((buffer (current-buffer)))
+              (emacs-flutter-request
+               +agent-queue--flutter "queue/update" snapshot
+               (lambda (_ error)
+                 (when (and error (buffer-live-p buffer))
+                   (with-current-buffer buffer
+                     (when (eq snapshot +agent-queue--last-view)
+                       (setq +agent-queue--last-view nil))))))))
+        (+agent-queue--render-text snapshot)))))
 
 (defun +agent-queue--changed-h (source)
   "Follow changes to the shown session while the panel is on screen."
@@ -205,7 +241,16 @@ interrupting its work is a separate, explicit decision."
 
 (defun +agent-queue--suspend (&optional _panel)
   "Release the panel's event subscription; the queue is unaffected."
-  (remove-hook '+agent-acp-changed-functions #'+agent-queue--changed-h))
+  (remove-hook '+agent-acp-changed-functions #'+agent-queue--changed-h)
+  (remove-hook 'after-load-theme-hook #'+agent-queue--theme-changed))
+
+(defun +agent-queue--theme-changed (&rest _)
+  (when-let* ((buffer (get-buffer +agent-queue-buffer-name)))
+    (with-current-buffer buffer (+agent-queue-refresh))))
+
+(defun +agent-queue--watch ()
+  (add-hook '+agent-acp-changed-functions #'+agent-queue--changed-h)
+  (add-hook 'after-load-theme-hook #'+agent-queue--theme-changed))
 
 (defun +agent-queue-hide ()
   "Close the panel and return to where it was opened."
@@ -215,8 +260,17 @@ interrupting its work is a separate, explicit decision."
     (if-let* (((featurep 'aaron-ui-float))
               (panel (aaron-ui-float-panel-for-buffer buffer)))
         (aaron-ui-float-hide panel)
-      (quit-window))
-    (when (window-live-p origin) (select-window origin))))
+      (when-let* ((window (get-buffer-window buffer 'visible)))
+        (quit-window nil window)))
+    (when (and (window-live-p origin) (frame-visible-p (window-frame origin)))
+      (select-window origin))))
+
+(defun +agent-queue--session-killed ()
+  "Release the queue panel if its source session is being killed."
+  (let ((session (current-buffer)))
+    (when-let* ((panel (get-buffer +agent-queue-buffer-name))
+                ((eq session (buffer-local-value '+agent-queue--session panel))))
+      (kill-buffer panel))))
 
 (defun +agent-queue-next (&optional count)
   "Select the COUNTth next prompt."
@@ -224,20 +278,32 @@ interrupting its work is a separate, explicit decision."
   (let ((length (length (+agent-queue-items (+agent-queue--session-live)))))
     (when (> length 0)
       (setq +agent-queue--selected (mod (+ +agent-queue--selected (or count 1)) length))
-      (+agent-queue-refresh)
-      (+agent-queue--focus))))
+      (+agent-queue-refresh))))
 
 (defun +agent-queue-previous () "Select the previous prompt." (interactive) (+agent-queue-next -1))
+
+(defun +agent-queue--page (delta)
+  "Select the first prompt of the page DELTA pages away."
+  (let* ((count (length (+agent-queue-items (+agent-queue--session-live))))
+         (page (/ +agent-queue--selected +agent-queue--page-size))
+         (last (/ (max 0 (1- count)) +agent-queue--page-size)))
+    (setq +agent-queue--selected (* (max 0 (min last (+ page delta))) +agent-queue--page-size))
+    (+agent-queue-refresh)))
+
+(defun +agent-queue-next-page () "Select the next page." (interactive) (+agent-queue--page 1))
+(defun +agent-queue-previous-page () "Select the previous page." (interactive) (+agent-queue--page -1))
 
 (defun +agent-queue-edit-selected ()
   "Edit the selected prompt in the minibuffer."
   (interactive)
   (let* ((session (+agent-queue--session-live))
          (index +agent-queue--selected)
-         (old (progn (+agent-queue--require-index session index)
-                     (nth index (+agent-queue-items session))))
+         (items (copy-sequence (+agent-queue-items session)))
+         (old (progn (+agent-queue--require-index session index) (nth index items)))
          (text (with-current-buffer session
                  (agent-shell--prompt-queue-read :initial old))))
+    (unless (+agent-queue--same-items-p items (+agent-queue-items session))
+      (user-error "That prompt changed while you were editing it"))
     (+agent-queue-edit session index text)
     (+agent-queue-refresh)))
 
@@ -245,15 +311,13 @@ interrupting its work is a separate, explicit decision."
   "Remove the selected prompt."
   (interactive)
   (+agent-queue-remove (+agent-queue--session-live) +agent-queue--selected)
-  (+agent-queue-refresh)
-  (+agent-queue--focus))
+  (+agent-queue-refresh))
 
 (defun +agent-queue--move-selected (delta)
   "Move the selected prompt by DELTA and keep it selected."
   (setq +agent-queue--selected
         (+agent-queue-move (+agent-queue--session-live) +agent-queue--selected delta))
-  (+agent-queue-refresh)
-  (+agent-queue--focus))
+  (+agent-queue-refresh))
 
 (defun +agent-queue-move-down () "Send the selected prompt later." (interactive) (+agent-queue--move-selected 1))
 (defun +agent-queue-move-up () "Send the selected prompt earlier." (interactive) (+agent-queue--move-selected -1))
@@ -285,9 +349,12 @@ interrupting its work is a separate, explicit decision."
   "Remove the whole queue, after asking."
   (interactive)
   (let* ((session (+agent-queue--session-live))
-         (count (length (+agent-queue-items session))))
+         (items (copy-sequence (+agent-queue-items session)))
+         (count (length items)))
     (when (and (> count 0)
                (y-or-n-p (format "Remove all %d queued prompts? " count)))
+      (unless (+agent-queue--same-items-p items (+agent-queue-items session))
+        (user-error "The queue changed. Review it before removing the prompts"))
       (+agent-queue-clear session)
       (+agent-queue-refresh))))
 
@@ -297,86 +364,171 @@ interrupting its work is a separate, explicit decision."
         ((> held 0) "Held after a stop or failure. r resumes them.")
         (t "Sent when the running turn ends normally.")))
 
-(etaf-define-component +agent-queue-page (&key model owner)
-  "The queued prompts of one session."
-  :setup (aaron-ui-etaf-provide-theme)
-  :render
-  (let* ((_theme (etaf-value (aaron-ui-etaf-theme-ref)))
-         (data (etaf-value model))
-         (items (plist-get data :items))
-         (held (or (plist-get data :held) 0))
-         (selected (or (plist-get data :selected) 0)))
-    (etaf-view
-     (column :width '(vw 100) :height '(vh 100) :overflow 'hidden
-             :padding '((lh 1) (ch 2)) :item-gap '(lh 0.5)
-             :on-dismiss (lambda () (with-current-buffer owner (+agent-queue-hide)))
-             :help "Queued prompts wait here. Closing this panel changes nothing."
-             :keys '(("j" +agent-queue-next "Next prompt")
-                     ("k" +agent-queue-previous "Previous prompt")
-                     ("e" +agent-queue-edit-selected "Edit prompt")
-                     ("d" +agent-queue-remove-selected "Remove prompt")
-                     ("J" +agent-queue-move-down "Send later")
-                     ("K" +agent-queue-move-up "Send earlier")
-                     ("s" +agent-queue-send-selected "Send now")
-                     ("r" +agent-queue-resume-all "Resume queue")
-                     ("h" +agent-queue-hold-all "Hold queue")
-                     ("x" +agent-queue-clear-all "Remove all")
-                     ("g" +agent-queue-refresh "Refresh")
-                     ("q" +agent-queue-hide "Close"))
-       (etaf-label :text "Message queue" :variant 'heading)
-       (etaf-label :text (or (plist-get data :title) "Queue") :variant 'strong)
-       (etaf-label :text (or (plist-get data :state) "") :variant 'muted :wrap-mode 'word)
-       (row :width 'stretch :item-gap '(ch 2)
-         (etaf-badge :text (format "%d pending" (length items)) :variant 'info)
-         (expr (when (> held 0)
-                 (etaf-view (etaf-badge :text (format "%d held" held) :variant 'warning)))))
-       (etaf-label :text (+agent-queue--hint held (length items)) :wrap-mode 'word :variant 'muted)
-       (column :ref 'agent-queue-list :width 'stretch
-               :height (list 'lh (max 3 (- (or (cdr (etaf-viewport)) 24) 10)))
-               :overflow 'scroll :item-gap '(lh 0.5)
-         (expr (when (null items)
-                 (etaf-view (etaf-empty :title "Nothing queued"
-                                       :description "Follow-up messages appear here while the agent works."))))
-         (expr
-          (seq-map-indexed
-           (lambda (prompt index)
-             (etaf-view
-              (etaf-button
-               :key (+agent-queue--row-ref index) :ref (+agent-queue--row-ref index)
-               :variant 'ghost :aria-selected (= index selected) :padding '((lh 0) (ch 2))
-               :bgcolor (aaron-ui-color (if (= index selected) 'bg-surface-strong 'bg-base))
-               :label (format "%d%s  %s" (1+ index) (if (< index held) " held" "")
-                              (truncate-string-to-width
-                               (replace-regexp-in-string "[ \t\n]+" " " prompt) 70 nil nil "…"))
-               :help-echo prompt
-               :on-press (lambda ()
-                           (with-current-buffer owner
-                             (setq +agent-queue--selected index)
-                             (+agent-queue-refresh)))
-               (column :width 'stretch :item-gap '(lh 0)
-                 (etaf-label :text (format "%02d · %s" (1+ index)
-                                          (if (< index held) "Held for review" "After this turn"))
-                             :color (aaron-ui-color (if (< index held) 'accent-yellow 'fg-muted)))
-                 (etaf-label :text (truncate-string-to-width
-                                   (replace-regexp-in-string "[ \t\n]+" " " prompt) 180 nil nil "…")
-                             :wrap-mode 'word)))))
-           items)))
-       (etaf-label :text "e edit · d remove · J/K order · s send now · r resume · h hold · q close"
-                   :variant 'muted :wrap-mode 'word)))))
+(defvar-keymap +agent-queue-mode-map
+  :parent special-mode-map
+  "j" #'+agent-queue-next
+  "k" #'+agent-queue-previous
+  "<down>" #'+agent-queue-next
+  "<up>" #'+agent-queue-previous
+  "<next>" #'+agent-queue-next-page
+  "<prior>" #'+agent-queue-previous-page
+  "e" #'+agent-queue-edit-selected
+  "d" #'+agent-queue-remove-selected
+  "J" #'+agent-queue-move-down
+  "K" #'+agent-queue-move-up
+  "s" #'+agent-queue-send-selected
+  "r" #'+agent-queue-resume-all
+  "h" #'+agent-queue-hold-all
+  "x" #'+agent-queue-clear-all
+  "g" #'+agent-queue-refresh
+  "q" #'+agent-queue-hide
+  "<escape>" #'+agent-queue-hide)
 
-(defun +agent-queue--mount (session)
-  "Mount or reuse the panel buffer for agent SESSION and return it."
-  (let ((buffer (get-buffer-create +agent-queue-buffer-name)))
+(define-derived-mode +agent-queue-mode special-mode "Agent Queue"
+  "Review the selected agent's pending prompts."
+  (setq-local truncate-lines t)
+  (add-hook 'kill-buffer-hook #'+agent-queue--suspend nil t))
+
+(with-eval-after-load 'evil
+  (evil-set-initial-state '+agent-queue-mode 'emacs))
+
+(defun +agent-queue--render-text (snapshot)
+  "Show SNAPSHOT in the native queue view."
+  (let ((inhibit-read-only t)
+        (items (plist-get snapshot :items))
+        (count (plist-get snapshot :count))
+        (start (plist-get snapshot :start))
+        (held (plist-get snapshot :held))
+        (selected (plist-get snapshot :selected))
+        (selected-start (point-min)))
+    (erase-buffer)
+    (insert (propertize "Message queue\n" 'face 'bold)
+            (plist-get snapshot :title) "\n"
+            (plist-get snapshot :state) "\n\n"
+            (format "%d pending · %d held\n" count held)
+            (+agent-queue--hint held count) "\n\n")
+    (dotimes (row (length items))
+      (let ((index (+ start row)))
+        (when (= index selected) (setq selected-start (point)))
+        (insert (propertize (format "%2d %s %s\n" (1+ index) (if (< index held) "held" "    ")
+                                    (aref items row))
+                            'face (if (= index selected) 'highlight 'default)))))
+    (when (> count (length items))
+      (insert (format "\nShowing %d–%d of %d · PageUp/PageDown\n"
+                      (1+ start) (+ start (length items)) count)))
+    (insert "\ne edit · d remove · J/K order · s send now · r resume · h hold · q close")
+    (goto-char selected-start)
+    (dolist (window (get-buffer-window-list (current-buffer) nil 'visible))
+      (set-window-point window selected-start))))
+
+(defun +agent-queue--flutter-state (flutter _params)
+  "Return the current queue in FLUTTER's buffer."
+  (with-current-buffer (emacs-flutter-session-buffer flutter)
+    (+agent-queue--snapshot)))
+
+(defconst +agent-queue--actions
+  '(("edit" . +agent-queue-edit-selected) ("remove" . +agent-queue-remove-selected)
+    ("up" . +agent-queue-move-up) ("down" . +agent-queue-move-down)
+    ("send" . +agent-queue-send-selected) ("hold" . +agent-queue-hold-all)
+    ("resume" . +agent-queue-resume-all) ("clear" . +agent-queue-clear-all)
+    ("next-page" . +agent-queue-next-page) ("previous-page" . +agent-queue-previous-page)))
+
+(defun +agent-queue--flutter-action (flutter params)
+  "Validate and run a queue action from FLUTTER."
+  (emacs-flutter-deferred
+   (lambda ()
+     (with-current-buffer (emacs-flutter-session-buffer flutter)
+       (let ((id (plist-get params :id))
+             (index (plist-get params :index)))
+         (if (equal id "close")
+             (+agent-queue-hide)
+           (unless (eql (plist-get (+agent-queue--snapshot) :revision) (plist-get params :revision))
+             (+agent-queue-refresh)
+             (user-error "The queue changed. Choose the prompt again"))
+           (when (member id '("select" "edit" "remove" "up" "down" "send"))
+             (+agent-queue--require-index (+agent-queue--session-live) index)
+             (setq +agent-queue--selected index))
+           (if (equal id "select")
+               (+agent-queue-refresh)
+             (if-let* ((command (assoc-default id +agent-queue--actions)))
+                 (funcall command)
+               (user-error "Unknown queue action"))))
+         nil)))))
+
+(defun +agent-queue--show (buffer)
+  "Display queue BUFFER in a child frame or a normal window."
+  (if (and (display-graphic-p) (require 'aaron-ui-float nil t) (aaron-ui-float-available-p))
+      (aaron-ui-float-show buffer :key 'agent-queue :title "Agent queue"
+                           :width '(fraction 0.55 70) :height '(fraction 0.48 22)
+                           :kill-on-close t :on-hide #'+agent-queue--suspend)
+    (pop-to-buffer buffer)))
+
+(defun +agent-queue--initialize (session origin)
+  "Point the current panel at SESSION and remember the ORIGIN window."
+  (when (and (window-live-p origin) (not (eq (window-buffer origin) (current-buffer))))
+    (setq-local +agent-queue--origin origin))
+  (setq-local +agent-queue--session session
+              +agent-queue--selected 0
+              default-directory (buffer-local-value 'default-directory session))
+  (with-current-buffer session
+    (add-hook 'kill-buffer-hook #'+agent-queue--session-killed nil t)))
+
+(defun +agent-queue--flutter-exit (flutter _status)
+  "Keep the queue usable in its text view after FLUTTER exits."
+  (let ((buffer (emacs-flutter-session-buffer flutter)))
     (with-current-buffer buffer
-      (unless (and +agent-queue--model (etaf-runtime-for-buffer buffer))
-        (let ((model (etaf-ref (list :items nil))))
-          (aaron-ui-etaf-mount-graphics
-           buffer (etaf-view (+agent-queue-page :model model :owner buffer)))
-          (setq-local +agent-queue--model model)))
-      (setq-local +agent-queue--session session
-                  +agent-queue--selected 0
-                  default-directory (buffer-local-value 'default-directory session))
+      (when (+agent-acp-agent-buffer-p +agent-queue--session)
+        (let ((session +agent-queue--session)
+              (origin +agent-queue--origin)
+              (selected +agent-queue--selected)
+              (focused (eq (window-buffer (selected-window)) buffer))
+              (visible (get-buffer-window buffer 'visible)))
+          (+agent-queue-mode)
+          (+agent-queue--initialize session origin)
+          (setq +agent-queue--flutter-failed t
+                +agent-queue--selected selected)
+          (+agent-queue-refresh)
+          (when visible
+            (let ((prior (selected-window)))
+              (when (and (window-live-p origin) (frame-visible-p (window-frame origin)))
+                (select-window origin))
+              (+agent-queue--show buffer)
+              (when (and (not focused) (window-live-p prior) (frame-visible-p (window-frame prior)))
+                (select-frame-set-input-focus (window-frame prior))
+                (select-window prior)))
+            (+agent-queue--watch))
+          t)))))
+
+(defun +agent-queue--open-flutter (session origin)
+  "Open a new Flutter queue for SESSION from ORIGIN."
+  (let* ((flutter (aaron-ui-flutter-open
+                   +agent-queue-buffer-name
+                   '(("queue/state" . +agent-queue--flutter-state)
+                     ("queue/action" . +agent-queue--flutter-action))
+                   (lambda (buffer)
+                     (with-current-buffer buffer
+                       (+agent-queue--initialize session origin)
+                       (use-local-map
+                        (make-composed-keymap (list +agent-queue-mode-map (current-local-map))))
+                       (add-hook 'kill-buffer-hook #'+agent-queue--suspend nil t))
+                     (+agent-queue--show buffer))
+                   #'+agent-queue--flutter-exit))
+         (buffer (emacs-flutter-session-buffer flutter)))
+    (with-current-buffer buffer
+      (unless +agent-queue--flutter-failed
+        (setq-local +agent-queue--flutter flutter)))
+    buffer))
+
+(defun +agent-queue--open-existing (buffer session origin &optional failed)
+  "Use BUFFER for SESSION or create a native panel if BUFFER is nil."
+  (let ((buffer (or buffer (get-buffer-create +agent-queue-buffer-name))))
+    (with-current-buffer buffer
+      (unless (or +agent-queue--flutter (derived-mode-p '+agent-queue-mode))
+        (+agent-queue-mode))
+      (when failed (setq +agent-queue--flutter-failed t))
+      (+agent-queue--initialize session origin)
       (+agent-queue-refresh))
+    (+agent-queue--show buffer)
     buffer))
 
 ;;;###autoload
@@ -385,15 +537,23 @@ interrupting its work is a separate, explicit decision."
   (interactive)
   (let* ((session (+agent-acp-command-buffer session))
          (origin (selected-window))
-         (buffer (+agent-queue--mount session)))
-    (with-current-buffer buffer (setq-local +agent-queue--origin origin))
-    (add-hook '+agent-acp-changed-functions #'+agent-queue--changed-h)
-    (if (and (display-graphic-p) (require 'aaron-ui-float nil t) (aaron-ui-float-available-p))
-        (aaron-ui-float-show buffer :key 'agent-queue :title "Agent queue"
-                             :width '(fraction 0.6) :height '(fraction 0.5)
-                             :owned t :on-hide #'+agent-queue--suspend)
-      (pop-to-buffer buffer))
-    (with-current-buffer buffer (+agent-queue--focus))
+         (buffer (get-buffer +agent-queue-buffer-name))
+         (flutter (and (not (and buffer (buffer-local-value '+agent-queue--flutter-failed buffer)))
+                       (aaron-ui-flutter-available-p))))
+    (when (and buffer
+               (not (eq (not (null flutter))
+                        (not (null (buffer-local-value '+agent-queue--flutter buffer))))))
+      (kill-buffer buffer)
+      (setq buffer nil))
+    (setq buffer
+          (if (and flutter (null buffer))
+              (condition-case err
+                  (+agent-queue--open-flutter session origin)
+                (error
+                 (message "Flutter queue: %s" (error-message-string err))
+                 (+agent-queue--open-existing nil session origin t)))
+            (+agent-queue--open-existing buffer session origin)))
+    (+agent-queue--watch)
     buffer))
 
 (provide 'tools/agent/queue)
