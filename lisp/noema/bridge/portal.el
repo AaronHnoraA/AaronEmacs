@@ -1,6 +1,7 @@
 ;;; noema/bridge/portal.el --- Portal Web host for Noema -*- lexical-binding: t; -*-
 
 (require 'cl-lib)
+(require 'json)
 (require 'subr-x)
 
 (declare-function +portal--ensure "term/portal/config" ())
@@ -23,7 +24,15 @@
 (declare-function +noema--setup-portal-chrome "noema/bridge/config" ())
 (declare-function +noema/command "noema/bridge/config" (command &optional detail))
 (declare-function +noema--notify-client-closed "noema/bridge/config" (&optional client file))
+(declare-function +noema--server-url "noema/bridge/config" (&optional path))
+(declare-function +browser-egfx-ensure "app/browser/egfx" ())
+(declare-function +browser-egfx-open "app/browser/egfx" (url &optional private))
+(declare-function egfx-browser-eval-js "egfx-browser" (script &optional callback))
+(declare-function egfx-browser-focus-web "egfx-browser" ())
+(declare-function egfx-browser-goto "egfx-browser" (url))
 (declare-function portal-web-send "portal-web" (plist))
+(defvar +noema-backend)
+(defvar egfx-browser--url)
 (defvar +noema--app-buffer)
 (defvar +noema--split-counter)
 (defvar +noema--client-id)
@@ -41,13 +50,13 @@
 (add-hook '+portal-focus-gained-hook #'+noema-portal--focus-gained)
 
 (defun +noema-portal-buffer-p (buffer)
-  "Return non-nil when BUFFER is a Noema page hosted by Portal.
+  "Return non-nil when BUFFER is a native Noema WebView page.
 A nil BUFFER is no page: lookups that found nothing pass nil, and must
 not be answered for whatever buffer happens to be current, such as the
 Wiki surface that asked to open a note."
   (and (buffer-live-p buffer)
        (with-current-buffer buffer
-         (and (eq major-mode 'portal-web-mode)
+         (and (memq major-mode '(portal-web-mode egfx-browser-mode))
               (or +noema--client-id +noema-buffer-file-name)))))
 
 (defun +noema-portal--session-buffer (client)
@@ -56,41 +65,72 @@ Wiki surface that asked to open a note."
     (and (+noema-portal-buffer-p buffer) buffer)))
 
 (defun +noema-portal--load (buffer url)
-  "Load URL into Portal web BUFFER."
+  "Load URL into the native Noema WebView in BUFFER."
   (with-current-buffer buffer
-    (unless (and (stringp url) (string-prefix-p "http://127.0.0.1:" url))
-      (user-error "Noema Portal accepts only its local web host"))
-    (unless (equal portal-web--url url)
-      (portal--web-load portal-web--target url)
-      (setq portal-web--url url)))
+    (if (eq major-mode 'egfx-browser-mode)
+        (progn
+          (+noema-portal--check-egfx-url url)
+          (unless (equal egfx-browser--url url) (egfx-browser-goto url)))
+      (unless (and (stringp url) (string-prefix-p "http://127.0.0.1:" url))
+        (user-error "Noema Portal accepts only its local web host"))
+      (unless (equal portal-web--url url)
+        (portal--web-load portal-web--target url)
+        (setq portal-web--url url))))
   buffer)
+
+(defun +noema-portal--check-egfx-url (url)
+  "Check that URL belongs to the running Noema web host."
+  (unless (and (stringp url) (string-prefix-p (+noema--server-url "/") url))
+    (user-error "The Noema WebView accepts only its local web host")))
+
+(defun +noema-portal--egfx-buffer-name-a (original)
+  "Leave the name of a Noema page to its existing buffer registry."
+  (unless (+noema-portal-buffer-p (current-buffer)) (funcall original)))
+
+(with-eval-after-load 'egfx-browser
+  (advice-add 'egfx-browser--update-buffer-name :around #'+noema-portal--egfx-buffer-name-a))
+
+(defun +noema-portal--open-view (url name)
+  "Create the native WebView for URL in a buffer named NAME."
+  (if (or (eq +noema-backend 'egfx) (featurep 'portal-ghostty))
+      (progn
+        (+noema-portal--check-egfx-url url)
+        (require 'app/browser/egfx)
+        (+browser-egfx-ensure)
+        (let ((buffer (+browser-egfx-open url t)))
+          (with-current-buffer buffer (rename-buffer name t))
+          buffer))
+    (require 'term/portal/config)
+    (+portal--ensure)
+    (require 'portal-web)
+    (let ((buffer (generate-new-buffer name)) ready)
+      (unwind-protect
+          (progn
+            (switch-to-buffer buffer)
+            (portal-web-mode)
+            (portal-web--open url '(:hosted t))
+            (setq ready t)
+            buffer)
+        (unless ready (kill-buffer buffer))))))
 
 (defun +noema-portal--new (url id file)
   "Open URL for Noema CLIENT ID and FILE in the selected pane."
-  (require 'term/portal/config)
-  (+portal--ensure)
-  (require 'portal-web)
   (let* ((name (if file
                    (if (+noema--split-client-p id)
                        (+noema--split-buffer-display-name
                         file (or (+noema--split-client-ordinal id) 0))
                      (+noema--buffer-display-name file))
                  (format "*Noema:%s*" id)))
-         (buffer (generate-new-buffer name)))
+         (buffer (+noema-portal--open-view url name))
+         ready)
     (unwind-protect
         (progn
-          (switch-to-buffer buffer)
-          (portal-web-mode)
-          ;; The Noema host uses a local HTTP origin. Portal's hosted option
-          ;; supplies its message bridge and keeps navigation on that origin.
-          (portal-web--open url '(:hosted t))
           (+noema--track-app-buffer buffer file id)
-          (+noema--setup-portal-chrome)
-          (+portal--focus-selected-window (selected-frame) t)
-          (setq buffer nil)
-          (current-buffer))
-      (when (buffer-live-p buffer)
-        (kill-buffer buffer)))))
+          (with-current-buffer buffer (+noema--setup-portal-chrome))
+          (+noema-portal-focus buffer)
+          (setq ready t)
+          buffer)
+      (unless ready (kill-buffer buffer)))))
 
 (defun +noema-portal-open-client (url id &optional file)
   "Open URL for a fresh Noema Portal page with client ID and FILE."
@@ -134,9 +174,13 @@ Wiki surface that asked to open a note."
                        (get-buffer-window buffer 'visible))))
         (when window
           (select-window window)
-          (with-current-buffer buffer
-            (setq-local +portal--explicitly-unfocused nil))
-          (+portal--focus-selected-window (selected-frame) t))))))
+          (if (eq (buffer-local-value 'major-mode buffer) 'egfx-browser-mode)
+              (with-current-buffer buffer
+                (egfx-browser-focus-web)
+                (+noema/command "focus"))
+            (with-current-buffer buffer
+              (setq-local +portal--explicitly-unfocused nil))
+            (+portal--focus-selected-window (selected-frame) t)))))))
 
 (declare-function noema--xwidget-recovery-detail "noema-xwidget-keys" (event))
 (declare-function noema--forward-recovery-key "noema-xwidget-keys" (buffer detail))
@@ -194,10 +238,25 @@ Modifier chords stay with Emacs: the page forwards those on purpose."
 (add-to-list 'emulation-mode-map-alists '+noema-portal--keys-emulation-alist)
 
 (defun +noema-portal-send (buffer message)
-  "Send MESSAGE to the Noema page in Portal BUFFER."
+  "Send MESSAGE to the Noema page in native WebView BUFFER."
   (when (+noema-portal-buffer-p buffer)
     (with-current-buffer buffer
-      (portal-web-send message))))
+      (if (eq major-mode 'egfx-browser-mode)
+          (progn
+            (+noema-portal--check-egfx-url egfx-browser--url)
+            (when-let* ((script
+                         (pcase (plist-get message :type)
+                           ("core-ready" "void window.noemaApi?.connection?.reconnect('focus');")
+                           ("jupyter-open"
+                            (format "const p = %s; window.noemaJupyterOpenDocument?.(p); if (p.view) window.noemaJupyterOpenView?.(p.view);"
+                                    (json-serialize (plist-get message :payload)
+                                                    :null-object nil :false-object :json-false))))))
+              ;; WebKit can commit a navigation after the Lisp-side URL check.
+               (egfx-browser-eval-js
+               (format "(() => { if (location.origin !== %s) return; %s })()"
+                       (json-serialize (string-remove-suffix "/" (+noema--server-url "/")))
+                       script))))
+        (portal-web-send message)))))
 
 (provide 'noema/bridge/portal)
 ;;; noema/bridge/portal.el ends here

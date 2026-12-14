@@ -1,0 +1,15 @@
+{
+  "originHash" : "1a1ee2dc48d45bac88e0be190d135cf970b83ee3d9d1880c504280db99e96317",
+  "pins" : [
+    {
+      "identity" : "displaylink",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/Lakr233/DisplayLink.git",
+      "state" : {
+        "revision" : "41bea2661e04bebcb1c4f15fc0b6197850100fdd",
+        "version" : "3.0.1"
+      }
+    }
+  ],
+  "version" : 3
+}

@@ -10,6 +10,7 @@ original licenses and preserve upstream tests when updating the sources.
 | `gptel/` | https://github.com/karthink/gptel | `ec25a41fb8bebf5ea08341a9d8c70c0ee907ee23` |
 | `magent/` | https://github.com/Jamie-Cui/magent | upstream base `412a12cbe9151d11eb66ce3dbdd893324fb36825`, with the existing audited local integration |
 | `agent-shell/` | https://github.com/xenodium/agent-shell | upstream base `1cfb5697e8410485f317967c3c67a05d0eb0645f` (0.87.10), with local metadata, autoloads and the Aaron presentation integration |
+| `portal-ghostty/` | https://github.com/xiaoxinghu/portal | `78f9c6f7950d28c79ee7ba88cb51c3621e543d0a`, with the local terminal changes integrated into source |
 
 Keep generic Agent Shell fixes in `site-lisp/agent-shell/` when they belong
 to its implementation. Keep the Flutter chat and local configuration in the

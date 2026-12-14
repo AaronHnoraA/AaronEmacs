@@ -28,6 +28,14 @@
 (declare-function +noema/switch-buffer-menu "noema/bridge/config" (event))
 (declare-function +noema/task-manager "noema/bridge/config" ())
 (declare-function portal-web-reload "portal-web" ())
+(declare-function +browser-egfx-ensure "app/browser/egfx" ())
+(declare-function egfx-browser-bookmark-jump "egfx-browser" (bookmark))
+(declare-function egfx-browser-reload "egfx-browser" (&optional ignore-cache))
+(declare-function bookmark-get-bookmark "bookmark" (bookmark &optional noerror))
+(declare-function bookmark-get-handler "bookmark" (bookmark))
+(defvar bookmark-current-bookmark)
+(defvar portal-web-bookmark--reuse)
+(defvar egfx-browser--url)
 (declare-function nerd-icons-mdicon "nerd-icons" (icon-name &rest args))
 (declare-function nerd-icons-codicon "nerd-icons" (icon-name &rest args))
 
@@ -822,6 +830,7 @@ FORWARD together.  The popup button's right click opens BUFFER-MENU."
   (cond
    ((derived-mode-p 'eww-mode) 'eww)
    ((eq major-mode 'portal-web-mode) 'portal)
+   ((derived-mode-p 'egfx-browser-mode) 'egfx)
    ((eq major-mode 'xwidget-webkit-mode) 'xwidget)
    (t nil)))
 
@@ -830,8 +839,26 @@ FORWARD together.  The popup button's right click opens BUFFER-MENU."
   (pcase (+browser-current-backend)
     ('eww (+eww-get-url))
     ('portal (and (boundp 'portal-web--url) portal-web--url))
+    ('egfx (and (boundp 'egfx-browser--url) egfx-browser--url))
     ('xwidget (+xwidget-get-url))
     (_ nil)))
+
+(defun +browser--jump-portal-bookmark-a (original bookmark)
+  "Open a saved Portal BOOKMARK using the active EGFX browser route."
+  (if (and (or (featurep 'portal-ghostty)
+               (derived-mode-p 'egfx-browser-mode)
+               (eq (plist-get (cdr (assq 'url aaron-open-routes)) :default) 'egfx))
+           (not (buffer-live-p (bound-and-true-p portal-web-bookmark--reuse)))
+           (eq (bookmark-get-handler bookmark) 'portal-web-bookmark-jump))
+      (progn
+        (require 'app/browser/egfx)
+        (+browser-egfx-ensure)
+        (prog1 (egfx-browser-bookmark-jump (bookmark-get-bookmark bookmark))
+          (when (stringp bookmark) (setq bookmark-current-bookmark bookmark))))
+    (funcall original bookmark)))
+
+(with-eval-after-load 'bookmark
+  (advice-add 'bookmark-handle-bookmark :around #'+browser--jump-portal-bookmark-a))
 
 (defun +browser--kill-buffer-and-window ()
   "Kill the current browser buffer and delete its window when possible."
@@ -846,15 +873,11 @@ FORWARD together.  The popup button's right click opens BUFFER-MENU."
 
 (defun +browser/close-current ()
   "Close the current browser view or tab.
-For EWW, Portal and xwidget-webkit, this kills the browser buffer and deletes its
+For EWW, Portal, EGFX and xwidget-webkit, this kills the browser buffer and deletes its
 window, avoiding orphan browser buffers/windows."
   (interactive)
   (pcase (+browser-current-backend)
-    ('eww
-     (+browser--kill-buffer-and-window))
-    ('portal
-     (+browser--kill-buffer-and-window))
-    ('xwidget
+    ((or 'eww 'portal 'egfx 'xwidget)
      (+browser--kill-buffer-and-window))
     (_
      (user-error "当前 buffer 不是受支持的浏览后端"))))
@@ -876,6 +899,8 @@ window, avoiding orphan browser buffers/windows."
     (call-interactively #'eww-reload))
    ((eq major-mode 'portal-web-mode)
     (call-interactively #'portal-web-reload))
+   ((derived-mode-p 'egfx-browser-mode)
+    (call-interactively #'egfx-browser-reload))
    ((eq major-mode 'xwidget-webkit-mode)
     (call-interactively #'+xwidget/reload))
    ((or (buffer-file-name) (derived-mode-p 'dired-mode))

@@ -1,0 +1,388 @@
+;;; portal-view.el --- The shared Portal view lifecycle -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;; A buffer has at most one Portal view.  The view stays in the pane it is in
+;; while that pane shows the buffer, whichever pane is selected, and moves only
+;; when the pane goes, when the buffer is switched into the selected pane, or
+;; when RET or a click takes it; other panes showing the buffer show its text,
+;; a placard saying where the view is.  It is hidden, not ended, while no pane
+;; shows it (docs/adr/0001).  This file makes every native lifecycle call,
+;; addressing each view by its native target, such as "terminal:1"
+;; (docs/adr/0002).  It also owns the one pipe that carries every native
+;; notification to Emacs, as records of the form "TYPE TARGET FIELD...".
+
+(require 'cl-lib)
+(require 'portal-build)
+
+(declare-function portal--open "portal-view" (kind options))
+(declare-function portal--place "portal-view" (target edges title))
+(declare-function portal--hide "portal-view" (target))
+(declare-function portal--close "portal-view" (target))
+(declare-function portal--channel "portal-view" (process))
+(declare-function portal--input "portal-input" (target action &optional serial))
+
+(defvar portal-view-load-hook nil "Hook run after the native module loads.")
+(defvar portal-view-close-hook nil
+  "Normal hook run in a buffer whose Portal view has just closed.
+The buffer has no target by then, and may be about to be killed.")
+(defvar portal-view-moved-hook nil
+  "Normal hook run in a buffer whose Portal view has moved to another pane.
+It runs once `portal-view--window' is the new pane, or nil once the view
+is hidden, whether the view moved with the windows or was taken to the
+selected pane, as by `portal-view-focus'.")
+
+(defvar portal-view-record-handlers nil
+  "How to handle each type of native record, as (\"TYPE\" . FUNCTION).
+The native module sends each record as a line \"TYPE TARGET FIELD...\".
+FUNCTION is called with TARGET and each FIELD string as arguments, with
+TARGET's buffer current.  It runs inside a process filter, so it must
+never prompt; it queues commands through `unread-command-events'.
+Records for unknown targets, or of types with no handler, are dropped.")
+
+(defvar portal-view-feature-record-handlers nil
+  "Handlers for records independent of a Portal view, as (TYPE . FUNCTION).
+FUNCTION receives the record's remaining words, without selecting a buffer.
+Like view handlers it runs in a process filter and only queues interactive
+work for the command loop. Feature record types take precedence over views.")
+
+(defvar portal-view--channel nil "The pipe process that receives native records.")
+(defvar portal-view--pending "" "The start of a record whose end is still to come.")
+
+(defvar portal-view--buffers nil "Buffers with a Portal view, in creation order.")
+(defvar-local portal-view--target nil
+  "This buffer's native target.
+It is non-nil exactly while the buffer is in `portal-view--buffers'.")
+(defvar-local portal-view--window nil "The window showing this buffer's view, or nil.")
+(defvar-local portal-view--geometry nil
+  "The placement last sent to the native view, or nil while it is hidden.
+The form is (FRAME FRAME-PIXEL-HEIGHT EDGES).")
+(defvar portal-view--live-windows nil
+  "The live windows of every frame at the last `portal-view-sync'.
+A selected pane among them that did not show a buffer then, and shows it
+now, had the buffer switched into it; a pane not among them came from a
+split, or a new frame, since.")
+(defvar-local portal-view--showing nil
+  "The windows that showed this buffer when its view was last placed.")
+(defvar-local portal-view--closed-text nil
+  "What this buffer says once its view has closed, or nil.
+It is non-nil exactly while the buffer's text is a placard, written by
+`portal-view-placard'.")
+
+(defun portal-view--unsupported ()
+  "Why this Emacs and its selected frame cannot run native views, or nil.
+Problems that need another Emacs build come before those a frame fixes."
+  (cond
+   ((version< emacs-version "31.1")
+    (format "Portal native views need Emacs 31.1 or newer; this is Emacs %s"
+            emacs-version))
+   ((not (eq system-type 'darwin))
+    (format "Portal native views run only on macOS; this Emacs runs on %s" system-type))
+   ((not (fboundp 'module-load))
+    "Portal native views need an Emacs built with dynamic modules (--with-modules)")
+   ((not (featurep 'ns))
+    "Portal native views need an Emacs built for the macOS graphical interface (--with-ns)")
+   ((not (eq window-system 'ns))
+    "Portal native views need a graphical Emacs frame; this frame is a text terminal")))
+
+(defun portal-view--load ()
+  "Load the native module and connect its record pipe, before any native view."
+  (unless (featurep 'portal-native-module)
+    (when-let* ((reason (portal-view--unsupported)))
+      (user-error "%s" reason))
+    (when (fboundp 'portal--bind)
+      (user-error "Restart Emacs to replace the old Portal native modules"))
+    (portal-build-load-module)
+    (run-hooks 'portal-view-load-hook))
+  ;; After a package upgrade reloads Portal's Lisp, check the loaded module.
+  (portal-build-check-loaded-module)
+  (unless (fboundp 'portal--terminal-bindings)
+    (user-error "Restart Emacs to load the rebuilt Portal native module"))
+  (unless (process-live-p portal-view--channel)
+    (setq portal-view--pending ""
+          portal-view--channel (make-pipe-process :name "portal-view-records" :noquery t
+                                                  :coding 'utf-8-unix
+                                                  :filter #'portal-view--receive))
+    (portal--channel portal-view--channel)))
+
+(defun portal-view--consume-lines (pending text receiver)
+  "Deliver complete lines from PENDING and TEXT to RECEIVER; return the tail.
+Pipes carry short records, independently of OS read boundaries.
+RECEIVER must queue interactive work for the command loop, not run it here."
+  (let ((input (concat pending text)) (start 0))
+    (while (string-match "\n" input start)
+      (let ((end (match-beginning 0)))
+        (funcall receiver (substring input start end))
+        (setq start (1+ end))))
+    (substring input start)))
+
+(defvar portal-view-records-hook nil
+  "Normal hook run after native records are handled.
+Records change what buffers know about their views outside any command:
+a page a hosted app shows, a terminal's title or directory.  The hook runs
+from a timer once the records' process filter has returned, so its
+functions may prompt or wait for process output; several batches handled
+before it runs share one run, and records handled while it runs earn one
+more run after it returns, never a nested one.")
+
+(defvar portal-view--records-hook-state nil
+  "How `portal-view-records-hook' stands: nil, `scheduled', `running' or
+`again', for records handled while it runs, which earn one more run after
+it returns rather than a nested one.")
+
+(defun portal-view--run-records-hook ()
+  "Run `portal-view-records-hook' for the records handled since it last ran."
+  (setq portal-view--records-hook-state 'running)
+  (unwind-protect (run-hooks 'portal-view-records-hook)
+    (if (eq portal-view--records-hook-state 'again)
+        (progn (setq portal-view--records-hook-state 'scheduled)
+               (run-at-time 0 nil #'portal-view--run-records-hook))
+      (setq portal-view--records-hook-state nil))))
+
+(defun portal-view--receive (_process text)
+  "Dispatch each native record completed by TEXT, then schedule the hook.
+A fragment that completes no record schedules nothing."
+  (let (handled)
+    (setq portal-view--pending
+          (portal-view--consume-lines portal-view--pending text
+                                      (lambda (record)
+                                        (setq handled t)
+                                        (portal-view--dispatch record))))
+    (when handled
+      (pcase portal-view--records-hook-state
+        ('nil (setq portal-view--records-hook-state 'scheduled)
+              (run-at-time 0 nil #'portal-view--run-records-hook))
+        ('running (setq portal-view--records-hook-state 'again))))))
+
+(defun portal-view--read-records ()
+  "Handle the records already in the pipe, without waiting or running timers."
+  (when (process-live-p portal-view--channel)
+    (accept-process-output portal-view--channel 0 nil 1)))
+
+(defun portal-view--dispatch (record)
+  "Call RECORD's handler with its target's buffer current.
+Errors are only reported: the records after this one must still arrive."
+  (with-demoted-errors "Portal record: %S"
+    (pcase-let* ((`(,type ,target . ,fields) (split-string record " "))
+                 (feature-handler (cdr (assoc type portal-view-feature-record-handlers)))
+                 (handler (cdr (assoc type portal-view-record-handlers))))
+      (if feature-handler
+          (apply feature-handler target fields)
+        (when-let* ((buffer (and handler target (portal-view--target-buffer target))))
+          (with-current-buffer buffer
+            (apply handler target fields)))))))
+
+(defun portal-view--target-buffer (target)
+  "Return the live buffer whose view is TARGET, or nil."
+  (cl-find target (portal-view-buffers) :test #'equal
+           :key (lambda (buffer) (buffer-local-value 'portal-view--target buffer))))
+
+(defun portal-view--with-frame-title (frame function)
+  "Call FUNCTION with a unique title that FRAME carries during the call.
+The native module finds FRAME's window by this title."
+  (let ((title (frame-parameter frame 'title))
+        (token (make-temp-name "portal-host-")))
+    (unwind-protect
+        (progn
+          (set-frame-parameter frame 'title token)
+          (funcall function token))
+      (set-frame-parameter frame 'title title))))
+
+(defun portal-view--hooks (install)
+  "INSTALL the global hooks, or remove them when INSTALL is nil."
+  (dolist (entry '((window-state-change-functions . portal-view-sync)
+                   (window-selection-change-functions . portal-view-sync)
+                   (delete-frame-functions . portal-view--frame-deleted)
+                   (kill-emacs-hook . portal-view--close-all)))
+    (if install
+        (add-hook (car entry) (cdr entry))
+      (remove-hook (car entry) (cdr entry)))))
+
+(defun portal-view-open (kind options)
+  "Open a Portal view of KIND for the current buffer and return its target.
+KIND is `terminal'.  OPTIONS is its plist.
+The view appears in a pane showing the buffer, in any frame, and stays
+in that pane while it shows the buffer: see `portal-view--sync-buffer'
+for when it moves.  It is hidden while no pane shows the buffer, and ends
+when the buffer is killed or changes major mode."
+  (when portal-view--target (error "This buffer already has a Portal view"))
+  (portal-view--load)
+  (portal-view-adopt (portal--open (symbol-name kind) options)))
+
+(defun portal-view-adopt (target)
+  "Make the current buffer present the open Portal view TARGET, and return it.
+TARGET is a native view with no buffer yet.
+From then on the view behaves as if `portal-view-open' had opened it.  If
+the buffer cannot take it, as when it has a view already, it is closed."
+  (when portal-view--target
+    (portal--close target)
+    (error "This buffer already has a Portal view"))
+  (let (ready)
+    (unwind-protect
+        (progn
+          (setq portal-view--target target)
+          (unless portal-view--buffers (portal-view--hooks t))
+          (setq portal-view--buffers (append portal-view--buffers (list (current-buffer))))
+          (add-hook 'kill-buffer-hook #'portal-view-close 90 t)
+          (add-hook 'change-major-mode-hook #'portal-view-close 90 t)
+          (portal-view--sync-buffer (current-buffer))
+          (setq ready t))
+      (unless ready (portal-view-close)))
+    target))
+
+(defun portal-view-close ()
+  "End the current buffer's Portal view, if it has one."
+  (when-let* ((target portal-view--target))
+    (setq portal-view--buffers (delq (current-buffer) portal-view--buffers)
+          portal-view--target nil
+          portal-view--window nil
+          portal-view--geometry nil
+          portal-view--showing nil)
+    (remove-hook 'kill-buffer-hook #'portal-view-close t)
+    (remove-hook 'change-major-mode-hook #'portal-view-close t)
+    (unless portal-view--buffers
+      (portal-view--hooks nil)
+      (setq portal-view--live-windows nil))
+    (portal--close target)
+    ;; The placard would say the view is in another pane.
+    (when-let* ((text portal-view--closed-text))
+      (setq portal-view--closed-text nil)
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (insert text "\n")))
+    (run-hooks 'portal-view-close-hook)))
+
+(defun portal-view-placard (noun closed)
+  "Make the current buffer's text a placard for its view, a NOUN.
+NOUN names what the view shows, such as \"terminal\" or \"page\".  The
+view covers the text in the pane that has it, so the placard is read in
+the other panes showing the buffer: it says the view is in another pane
+and how to bring it here, as a browser's picture in picture leaves a
+placard where its video was.  Once the view closes, the text becomes
+CLOSED, a sentence such as \"This terminal has ended.\"."
+  (let ((inhibit-read-only t))
+    (erase-buffer)
+    (insert (format "This %s is showing in another pane.\nRET or a click brings it here.\n"
+                    noun)))
+  (setq portal-view--closed-text closed))
+
+(defun portal-view-target (&optional window)
+  "Return the target of the Portal view shown in WINDOW, or nil.
+WINDOW defaults to the selected window.  Other windows showing the same
+buffer show only its text, a placard, so they have no target; the
+buffer's own view, wherever it is, is `portal-view--target' there."
+  (let ((window (or window (selected-window))))
+    (with-current-buffer (window-buffer window)
+      (and (eq window portal-view--window) portal-view--target))))
+
+(defun portal-view-buffers (&optional kind)
+  "Return the buffers that have a Portal view, in creation order.
+With KIND, a symbol such as `terminal', return only views of that kind."
+  (let ((prefix (and kind (format "%s:" kind))))
+    ;; Always a fresh list: closing a view while iterating edits the original.
+    (cl-loop for buffer in portal-view--buffers
+             when (and (buffer-live-p buffer)
+                       (or (null prefix)
+                           (string-prefix-p prefix (buffer-local-value 'portal-view--target buffer))))
+             collect buffer)))
+
+(defun portal-view--selected-pane ()
+  "Return the selected pane: the selected window, or the minibuffer's origin.
+While the active minibuffer is selected, the pane is the window it returns
+to, so that a buffer previewed there, such as by Consult, shows its view."
+  (let ((window (selected-window)))
+    (or (and (eq window (active-minibuffer-window)) (minibuffer-selected-window))
+        window)))
+
+(defun portal-view--sync-buffer (buffer)
+  "Place BUFFER's view in its chosen window, or hide it when no window shows it.
+The view stays in its window while that window shows BUFFER, whichever
+window is selected.  It moves to the selected pane when BUFFER was
+switched into it: the pane shows BUFFER now, was live at the last
+`portal-view-sync' and did not show BUFFER then, as after
+`switch-to-buffer' or a preview from the minibuffer.  A pane a split
+made since never takes the view this way.  When its window goes or shows
+another buffer, the view goes to the selected pane if that shows BUFFER,
+else to the first window showing it, in any frame.  Placing the view in
+another frame moves it there.  Nothing is sent when nothing moved.
+`portal-view-focus' takes the view into the selected pane as well."
+  (with-current-buffer buffer
+    (let* ((windows (get-buffer-window-list buffer nil t))
+           (selected (portal-view--selected-pane))
+           (window (cond ((and (memq selected windows)
+                               (memq selected portal-view--live-windows)
+                               (not (memq selected portal-view--showing)))
+                          selected)
+                         ((memq portal-view--window windows) portal-view--window)
+                         ((memq selected windows) selected)
+                         (t (car windows))))
+           (frame (and window (window-frame window)))
+           (geometry (and window (list frame (frame-pixel-height frame)
+                                       (vconcat (window-inside-pixel-edges window))))))
+      (unless (equal geometry portal-view--geometry)
+        (if geometry
+            (portal-view--with-frame-title
+             frame (lambda (title)
+                     (portal--place portal-view--target (nth 2 geometry) title)))
+          (portal--hide portal-view--target))
+        (setq portal-view--geometry geometry))
+      (let ((moved (not (eq window portal-view--window))))
+        (setq portal-view--window window
+              portal-view--showing windows)
+        (when moved (run-hooks 'portal-view-moved-hook))))))
+
+(defun portal-view-sync (&optional _frame)
+  "Place or hide each Portal view to match the windows showing its buffer.
+Window change hooks call this with the frame that changed, but a change in
+one frame can move a view out of another, so every view is synced.  Then
+it records the live windows, against which the next sync tells a pane a
+buffer was switched into from one a split made.  Call it directly where
+the hooks do not run, such as in batch Emacs."
+  (mapc #'portal-view--sync-buffer (portal-view-buffers))
+  (setq portal-view--live-windows
+        (and portal-view--buffers (window-list-1 nil 'nomini t))))
+
+(defun portal-view-focus (&optional within-window)
+  "Bring the current buffer's Portal view here and give it keyboard focus.
+When the selected pane shows the buffer without its view, as a placard,
+the view moves there first, from wherever it is.  With WITHIN-WINDOW,
+never activate a window and return nil when it does not have the keyboard."
+  (unless portal-view--target (user-error "No Portal view in this buffer"))
+  (redisplay t)
+  (let ((pane (portal-view--selected-pane))
+        (moved nil))
+    (when (and (eq (window-buffer pane) (current-buffer))
+               (not (eq pane portal-view--window)))
+      (setq portal-view--window pane
+            moved t))
+    (portal-view--sync-buffer (current-buffer))
+    (when moved (run-hooks 'portal-view-moved-hook)))
+  (if within-window
+      (portal--input portal-view--target "focus-local")
+    (unless (portal--input portal-view--target "focus")
+      (user-error "No visible Portal view to focus"))))
+
+(defun portal-view--frame-deleted (frame)
+  "Hide the views in FRAME, which is being deleted, keeping their sessions.
+The next sync places each one wherever its buffer is still shown."
+  (dolist (buffer (portal-view-buffers))
+    (with-current-buffer buffer
+      (when (eq frame (car portal-view--geometry))
+        (portal--hide portal-view--target)
+        (setq portal-view--geometry nil
+              portal-view--window nil))
+      (setq portal-view--showing (portal-view--outside frame portal-view--showing))))
+  (setq portal-view--live-windows (portal-view--outside frame portal-view--live-windows)))
+
+(defun portal-view--outside (frame windows)
+  "Return the live WINDOWS that are not in FRAME."
+  (cl-remove-if-not (lambda (window)
+                      (and (window-live-p window) (not (eq (window-frame window) frame))))
+                    windows))
+
+(defun portal-view--close-all ()
+  "End every Portal view, for Emacs shutdown."
+  (dolist (buffer (portal-view-buffers))
+    (with-current-buffer buffer (portal-view-close))))
+
+(provide 'portal-view)
+;;; portal-view.el ends here

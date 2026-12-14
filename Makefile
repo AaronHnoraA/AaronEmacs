@@ -174,6 +174,18 @@ emacs-binary-verify:
 portal-build:
 	@EMACS='$(EMACS)' ./scripts/build-portal-local
 
+.PHONY: portal-ghostty-build portal-ghostty-test portal-ghostty-gui-test
+portal-ghostty-build:
+	@EMACS='$(EMACS)' sh site-lisp/portal-ghostty/build.sh
+
+portal-ghostty-test:
+	$(EMACS) --batch -Q --module-assertions -L site-lisp/portal-ghostty -l test/portal-ghostty-smoke.el -f ert-run-tests-batch-and-exit
+	$(EMACS) --batch -Q -L site-lisp/portal-ghostty -L site-lisp/portal-ghostty/test -l portal-terminal-bindings-tests.el -l portal-terminal-metadata-tests.el -l portal-terminal-choose-tests.el -l portal-terminal-quick-tests.el -f ert-run-tests-batch-and-exit
+
+portal-ghostty-gui-test:
+	EMACS='$(EMACS)' sh site-lisp/portal-ghostty/test/gui-ert.sh -l $(CURDIR)/site-lisp/portal-ghostty/test/portal-terminal-tests.el --eval '(portal-gui-ert-start "^portal-terminal-")'
+	EMACS='$(EMACS)' sh site-lisp/portal-ghostty/test/gui-ert.sh -l $(CURDIR)/site-lisp/portal-ghostty/test/portal-terminal-quick-tests.el --eval '(portal-gui-ert-start "^portal-quick-one-terminal-per-project-in-every-frame$$")'
+
 remote-ikernel-install:
 	bin/install-remote-ikernel install
 

@@ -1,0 +1,606 @@
+;;; portal-terminal.el --- Native Ghostty terminals -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+(require 'cl-lib)
+(require 'face-remap)
+(require 'json)
+(require 'seq)
+
+(defgroup portal-terminal nil
+  "Native Ghostty terminals in Emacs panes."
+  :group 'terminals)
+
+(require 'portal-input)
+(require 'portal-project)
+
+(declare-function portal--terminal-theme "portal-terminal" (theme))
+(declare-function portal--terminal-text-size "portal-terminal" (target points))
+(declare-function portal--terminal-themes "portal-terminal" ())
+(declare-function portal--inspect "portal-view" (target))
+
+(defvar-local portal-terminal--last-buffer nil)
+(defvar-local portal-terminal--quick-root nil)
+
+;; What Portal knows about each terminal, cached in its buffer.  The buffer
+;; is the session: its name is the label, and killing it ends the shell.
+(defvar-local portal-terminal--project nil
+  "The canonical root of the project the terminal belongs to, or nil.
+It is set when the terminal starts and by `portal-terminal-set-project',
+never by the shell changing directory.")
+(defvar-local portal-terminal--directory nil
+  "The terminal's working directory: the last its shell reported, or its start.")
+(defvar-local portal-terminal--title nil "The title its program set last, or nil.")
+(defvar-local portal-terminal--program nil
+  "The executable of the process in the foreground of its terminal, or nil.
+That is the shell at a prompt and the program while one runs.")
+(defvar-local portal-terminal--progress nil "The last OSC 9;4 progress state, or nil.")
+(defvar-local portal-terminal--exited nil "Whether its program has exited.")
+
+(defvar-local portal-terminal--elsewhere nil
+  "Non-nil in the buffer of a terminal whose program runs elsewhere.
+Such a buffer, a Rex block's, is a terminal from the moment it is made,
+before its view first opens, which happens once a window shows it.  The
+value is a number that orders such buffers by when they were made.")
+(put 'portal-terminal--elsewhere 'permanent-local t)
+
+(defvar portal-terminal--changed-functions nil
+  "Functions called with what a terminal described, in its buffer.
+They run each time Portal caches a terminal's facts, after it has, with
+the plist `portal--inspect' returned.")
+(defvar portal-terminal--native-maps)
+(declare-function portal-terminal-refresh-bindings "portal-terminal-bindings" ())
+(declare-function portal-terminal-quick--display "portal-terminal-quick" (buffer))
+(declare-function portal-terminal-quick--window "portal-terminal-quick" ())
+(declare-function portal-terminal-quick-dismiss "portal-terminal-quick" ())
+
+(defun portal-terminal--theme-changed (_symbol value operation _where)
+  "Validate and apply theme VALUE to running terminals on OPERATION."
+  (when (eq operation 'set)
+    (unless (or (null value) (stringp value))
+      (error "Terminal theme must be a theme name or nil"))
+    (when (fboundp 'portal--terminal-theme)
+      (portal--terminal-theme value))))
+
+(defcustom portal-terminal-theme nil
+  "Color theme for all Portal terminals.
+Use an exact, case-sensitive name from `portal-terminal-themes', such as
+\"Dracula\".  Nil uses the user's Ghostty config when present; without one,
+it follows native system appearance.  Named themes stay fixed in both modes.
+Changes with `setq' or Customize apply to running and future terminals
+without restarting their shells.  May be set before loading Portal;
+the name is validated when the native module is available."
+  :type '(choice (const :tag "System appearance" nil) string)
+  :group 'portal-terminal)
+(add-variable-watcher 'portal-terminal-theme #'portal-terminal--theme-changed)
+
+(defun portal-terminal-themes ()
+  "Return the available terminal theme names from the bundled catalog."
+  (portal-view--load)
+  (portal--terminal-themes))
+
+;; A terminal's text is the size of Emacs text: that of its buffer's text in
+;; the frame that shows its view.  Portal has no size of its own.
+(defvar-local portal-terminal--points nil
+  "The text size last sent to this buffer's terminal, in points, or nil.")
+
+(defun portal-terminal--text-size (buffer frame)
+  "Return the size of BUFFER's text in FRAME, in points.
+That is the height of the `default' face in FRAME, times BUFFER's text
+scale while `text-scale-mode' is on in it: the size Emacs would show the
+buffer's own text at.  This is the size of a terminal's text, so the
+base font, per frame or for all, and `text-scale-adjust' in a terminal's
+buffer both size it."
+  (* (/ (face-attribute 'default :height frame t) 10.0)
+     (if (buffer-local-value 'text-scale-mode buffer)
+         (expt (buffer-local-value 'text-scale-mode-step buffer)
+               (buffer-local-value 'text-scale-mode-amount buffer))
+       1)))
+
+(defun portal-terminal--resize (buffer frame)
+  "Size terminal BUFFER's text for FRAME, unless that is the size it has.
+The native module clamps a size to what a terminal can show."
+  (with-current-buffer buffer
+    (let ((points (portal-terminal--text-size buffer frame)))
+      (unless (equal points portal-terminal--points)
+        ;; Recorded first, so that a terminal refusing a size reports it
+        ;; once, not on every window change.
+        (setq portal-terminal--points points)
+        (portal--terminal-text-size portal-view--target points)))))
+
+(defun portal-terminal--resize-shown (&optional _frame)
+  "Size each shown terminal for the frame of the window that has its view.
+This follows a change of the `default' face, which changes window sizes,
+and a view moving to another frame.  It is on
+`window-state-change-functions' while terminals exist, after
+`portal-view-sync' has placed the views.  A hidden terminal keeps its
+size until it is shown."
+  (dolist (buffer (portal-view-buffers 'terminal))
+    (let ((window (buffer-local-value 'portal-view--window buffer)))
+      (when (window-live-p window)
+        (portal-terminal--resize buffer (window-frame window))))))
+
+(defun portal-terminal--text-scaled ()
+  "Size this terminal for its buffer's new text scale, if its view is shown.
+On `text-scale-mode-hook' in terminal buffers."
+  (when (and portal-view--target (window-live-p portal-view--window))
+    (portal-terminal--resize (current-buffer) (window-frame portal-view--window))))
+
+(defun portal-terminal--view-closed ()
+  "Stop following text sizes once no terminal is left.
+On `portal-view-close-hook'."
+  (unless (portal-view-buffers 'terminal)
+    (remove-hook 'window-state-change-functions #'portal-terminal--resize-shown)))
+(add-hook 'portal-view-close-hook #'portal-terminal--view-closed)
+
+(defcustom portal-terminal-confirm-kill t
+  "When killing a terminal's buffer, which ends its program, asks first.
+t, the default, asks while the program may be busy: a Rex block whose
+shell is at its prompt ends without a question, and anything else asks,
+naming the program in the foreground when it is known.  Portal cannot
+tell an idle shell of its own terminals from a busy one, so for them t
+asks whenever the program runs.  `always' asks for every program that
+runs, an idle one included.  nil never asks.
+
+It applies however the buffer is killed: `kill-buffer', Ibuffer and other
+buffer lists, Embark, `portal-terminal-kill-pane', and, for a Rex block,
+`portal-terminal-close' and `portal-terminal-close-all'.  Emacs's own
+query for a buffer's process never asks, as Ghostty's program is not an
+Emacs process.  A terminal whose program has exited is killed without
+asking.  Quitting Emacs asks nothing and ends no Rex block."
+  :type '(choice (const :tag "When busy" t)
+                 (const :tag "Always" always)
+                 (const :tag "Never" nil))
+  :group 'portal-terminal)
+
+(defcustom portal-terminal-auto-close-on-exit nil
+  "Kill a terminal buffer when its program exits.
+The exit record schedules this outside the native process filter, so window
+fallback uses the same path as killing any other buffer."
+  :type 'boolean
+  :group 'portal-terminal)
+
+(defun portal-terminal--close-exited (buffer)
+  "Kill BUFFER after its terminal program has exited."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (when (and portal-terminal-auto-close-on-exit portal-terminal--exited)
+        (kill-buffer buffer)))))
+
+(define-derived-mode portal-terminal-mode special-mode "Ghostty"
+  "A real native Ghostty surface occupies one pane showing this buffer.
+RET or a click focuses Ghostty.  The shell gets typing and Control and
+Meta chords; a Super chord reaches Emacs, which runs it in this buffer.
+The terminal's text is the size of Emacs text in the frame that shows it,
+and zooms with this buffer: `text-scale-adjust', on Command-= and
+Command-- from inside Ghostty too, zooms this terminal alone.
+`portal-input-escape-key' always returns focus to Emacs; customize it
+to choose another key.  Scrollback belongs to Ghostty.  The mode line's
+light is lit while Ghostty has the keyboard and dimmed while Emacs has
+it, and :exited follows it once the program has exited.
+The terminal stays in its pane, whichever pane is selected.  Another
+pane showing this buffer says the terminal is elsewhere, and RET or a
+click there brings it to that pane; switching to this buffer in a pane
+brings it too.  \\[portal-terminal-close] ends the shell and keeps the buffer;
+in a Rex block's buffer, it ends the block, which takes its buffer."
+  (setq-local cursor-type nil)
+  (add-hook 'text-scale-mode-hook #'portal-terminal--text-scaled nil t)
+  (add-hook 'kill-buffer-hook #'portal-terminal--dismiss-quick nil t)
+  (add-hook 'kill-buffer-query-functions #'portal-terminal--kill-query nil t)
+  (portal-input-mode 1)
+  ;; Who has the keyboard, then the program's exit, after the mode name, as
+  ;; comint shows its process status there.  The "" first makes the list a
+  ;; sequence; one that starts with a symbol is a conditional.
+  (setq mode-line-process
+        '("" portal-input-mode-line-process (portal-terminal--exited ":exited"))))
+(keymap-set portal-terminal-mode-map "RET" #'portal-terminal-focus)
+(keymap-set portal-terminal-mode-map "C-c C-k" #'portal-terminal-close)
+
+(defun portal-terminal--waiting ()
+  "Return the buffers of terminals whose programs run elsewhere, without views.
+Each opens its view once a window shows it.  They come in the order they
+were made."
+  (sort (cl-remove-if-not (lambda (buffer)
+                            (and (not (buffer-local-value 'portal-view--target buffer))
+                                 (portal-terminal--p buffer)))
+                          (buffer-list))
+        :key (lambda (buffer) (buffer-local-value 'portal-terminal--elsewhere buffer))))
+
+(defun portal-terminal--p (buffer)
+  "Return non-nil if BUFFER is a live terminal's.
+That is a buffer with a terminal view, or one whose program runs
+elsewhere, which is a terminal before its view opens."
+  (and (buffer-live-p buffer)
+       (or (string-prefix-p "terminal:" (or (buffer-local-value 'portal-view--target buffer) ""))
+           (and (buffer-local-value 'portal-terminal--elsewhere buffer)
+                (provided-mode-derived-p (buffer-local-value 'major-mode buffer)
+                                         'portal-terminal-mode)))
+       t))
+
+(defun portal-terminal-buffers (&optional project quick)
+  "Return the live terminal buffers, in creation order.
+That is the order their views opened in, then the terminals whose
+programs run elsewhere, such as Rex blocks, that have no view yet.
+With PROJECT, a project root, return only the terminals assigned to it,
+wherever their shells are now.  Quick terminals, which belong to their
+project too, are included only when QUICK is non-nil."
+  (unless (and project (file-remote-p project)) ; Terminals belong to local roots.
+    (let ((root (and project (file-name-as-directory (file-truename project)))))
+      (cl-remove-if-not
+       (lambda (buffer)
+         (with-current-buffer buffer
+           (and (or quick (not portal-terminal--quick-root))
+                (or (null project) (equal portal-terminal--project root)))))
+       (append (portal-view-buffers 'terminal) (portal-terminal--waiting))))))
+
+(defun portal-terminal-metadata (&optional buffer)
+  "Return what Portal knows about terminal BUFFER, or nil if it has no shell.
+BUFFER defaults to the current buffer.  The plist holds its label, the
+buffer's `:name'; its `:project' root, or nil; its working `:directory',
+or nil until known; its `:title', as its program last set it, or nil; its
+`:program', the executable in the foreground of its terminal, the shell
+at a prompt, or nil; whether its program `:exited'; its `:progress'
+state, or nil; and whether it is a `:quick' terminal.  Only facts are
+reported: a live shell may be idle or busy, a title may name anything,
+and a program is noted within about a second of starting.
+
+A terminal whose program runs elsewhere, a Rex block, has a buffer
+before its view first opens: until then, Portal knows only its name and
+project.  Its `:program' is the foreground process as Rex labels it."
+  (let ((buffer (or buffer (current-buffer))))
+    ;; A buffer has a target exactly while it has a view, so this costs the
+    ;; same however many views there are, unlike `portal-view-buffers'.
+    (when (portal-terminal--p buffer)
+      (with-current-buffer buffer
+        (list :name (buffer-name) :project portal-terminal--project
+              :directory portal-terminal--directory :title portal-terminal--title
+              :program portal-terminal--program :progress portal-terminal--progress
+              :exited portal-terminal--exited :quick (and portal-terminal--quick-root t))))))
+
+(defun portal-terminal--local-directory (path)
+  "Return PATH as a directory name if a report of it can be trusted, else nil.
+The terminal engine passes on only reports from this host.  PATH must be
+absolute, not remote syntax, and an existing directory, checked with file
+name handlers disabled so that a report never starts TRAMP."
+  (and (stringp path) (string-prefix-p "/" path)
+       (not (file-remote-p path))
+       (let ((file-name-handler-alist nil))
+         (file-directory-p path))
+       (file-name-as-directory path)))
+
+(defun portal-terminal--changed (target)
+  "Cache what TARGET's terminal reports now: title, directory, program, exit.
+The native module sends the next record once this has inspected TARGET.
+A trusted directory also becomes the buffer's `default-directory', for
+ordinary file commands, and `list-buffers-directory', for buffer lists."
+  (when-let* ((state (portal--inspect target)))
+    (let ((title (plist-get state :title))
+          (program (plist-get state :program))
+          (progress (plist-get state :progress))
+          (directory (portal-terminal--local-directory (plist-get state :pwd))))
+      (setq portal-terminal--title (and (stringp title) (not (string-empty-p title)) title)
+            portal-terminal--program (and (stringp program) (not (string-empty-p program)) program)
+            portal-terminal--progress (and (stringp progress) (not (string-empty-p progress)) progress))
+      (when directory
+        (setq portal-terminal--directory directory
+              default-directory directory
+              list-buffers-directory directory))
+      (unless (eq portal-terminal--exited (plist-get state :exited))
+        (setq portal-terminal--exited (plist-get state :exited))
+        (force-mode-line-update)
+        (when (and portal-terminal-auto-close-on-exit portal-terminal--exited)
+          (run-at-time 0 nil #'portal-terminal--close-exited (current-buffer))))
+      (run-hook-with-args 'portal-terminal--changed-functions state))))
+
+(setf (alist-get "terminal" portal-view-record-handlers nil nil #'equal)
+      #'portal-terminal--changed)
+
+(defun portal-terminal--project-names (roots)
+  "Return an alist from each of ROOTS to a short name that tells it apart.
+A root's name is its last directory component, extended with parent
+components while another of ROOTS ends the same way."
+  (let ((parts (mapcar (lambda (root)
+                         (cons root (reverse (split-string (abbreviate-file-name
+                                                            (directory-file-name root))
+                                                           "/" t))))
+                       (delete-dups (copy-sequence roots)))))
+    (mapcar
+     (lambda (entry)
+       (let ((depth 1))
+         (while (and (< depth (length (cdr entry)))
+                     (cl-some (lambda (other)
+                                (and (not (eq other entry))
+                                     (equal (take depth (cdr other)) (take depth (cdr entry)))))
+                              parts))
+           (cl-incf depth))
+         (cons (car entry)
+               (if (cdr entry) (string-join (reverse (take depth (cdr entry))) "/") (car entry)))))
+     parts)))
+
+(defun portal-terminal--default-name (label project directory)
+  "Return a new terminal's buffer name, for LABEL in PROJECT or DIRECTORY.
+PROJECT is named apart from the other terminals' projects; without one,
+the abbreviated DIRECTORY stands in for it."
+  (format "*%s: %s*" label
+          (if project
+              (alist-get project
+                         (portal-terminal--project-names
+                          (cons project (delq nil (mapcar (lambda (buffer)
+                                                            (buffer-local-value
+                                                             'portal-terminal--project buffer))
+                                                          (portal-view-buffers 'terminal)))))
+                         nil nil #'equal)
+            (abbreviate-file-name (directory-file-name directory)))))
+
+(defun portal-terminal--connect ()
+  "Connect shared input and refresh terminal-specific native bindings."
+  (portal-input--connect)
+  (portal-terminal-refresh-bindings))
+
+;;;###autoload
+(defun portal-terminal (&optional reuse)
+  "Start a native Ghostty terminal in the selected pane.
+With prefix argument REUSE, return to the oldest shell instead."
+  (interactive "P")
+  (let ((buffer (car (portal-terminal-buffers))))
+    (if (and buffer reuse)
+        (progn (portal-terminal--switch buffer) (portal-terminal-focus))
+      (portal-terminal-new))))
+
+;;;###autoload
+(defun portal-terminal-new ()
+  "Create an independent native terminal in the selected Emacs pane."
+  (interactive)
+  (when (window-parameter nil 'portal-terminal-quick)
+    (user-error "Dismiss the quick terminal before opening an ordinary terminal"))
+  (portal-terminal--new))
+
+(defun portal-terminal--new (&optional quick-root command name elsewhere argv label)
+  "Create a terminal, optionally for QUICK-ROOT or with startup COMMAND.
+NAME names its buffer; without it, the name holds LABEL, by default
+\"terminal\", and the terminal's project.  ELSEWHERE displays it with
+`pop-to-buffer'.  ARGV is a JSON array of a program and literal arguments to
+run through the user's shell, instead of COMMAND.  The terminal belongs to
+QUICK-ROOT, or to the project of `default-directory', where it starts."
+  (when (file-remote-p default-directory)
+    (user-error "Start in a local directory; run ssh inside the terminal for remote shells"))
+  (portal-terminal--connect)
+  (let* ((directory (expand-file-name default-directory))
+         (project (or quick-root (portal-project-root directory)))
+         (previous (current-buffer))
+         (buffer (generate-new-buffer
+                  (cond (quick-root (format "*portal-quick:%s*" (abbreviate-file-name quick-root)))
+                        (name)
+                        (t (portal-terminal--default-name (or label "terminal") project directory)))))
+         ready)
+    (unwind-protect
+        (progn
+          (with-current-buffer buffer
+            (portal-terminal-mode)
+            (setq default-directory directory
+                  list-buffers-directory directory
+                  portal-terminal--directory directory
+                  portal-terminal--project project
+                  portal-terminal--quick-root quick-root
+                  portal-terminal--last-buffer previous)
+            (portal-view-placard "terminal" "This terminal has ended.")
+            (setq-local buffer-read-only t))
+          (if quick-root
+              (portal-terminal-quick--display buffer)
+            (if elsewhere
+                (pop-to-buffer buffer)
+              (switch-to-buffer buffer)))
+          (redisplay t)
+          (with-current-buffer buffer
+            ;; It opens at the size for the frame showing it, so it never
+            ;; shows another size first.
+            (setq portal-terminal--points
+                  (portal-terminal--text-size
+                   buffer (window-frame (or (get-buffer-window buffer t) (selected-window)))))
+            ;; A change made while the view opened sent no record, having no
+            ;; target yet, so read the facts once; later changes send records.
+            (portal-terminal--changed
+             (portal-view-open 'terminal (list :directory directory
+                                               :command command
+                                               :argv argv
+                                               :theme portal-terminal-theme
+                                               :points portal-terminal--points
+                                               :quick (and quick-root t))))
+            (add-hook 'window-state-change-functions #'portal-terminal--resize-shown 90)
+            ;; A different frame may already be key by the time the PTY opens.
+            (portal-view-focus t))
+          (setq ready t))
+      (unless ready
+        (let ((portal-terminal-confirm-kill nil)) (kill-buffer buffer))))
+    buffer))
+
+(defun portal-terminal-start (directory program arguments &optional name)
+  "Start PROGRAM with ARGUMENTS in DIRECTORY in a new terminal.
+Show it with `pop-to-buffer' and return its buffer, leaving window placement
+to Emacs's display rules.  NAME optionally names the buffer; by default,
+the name holds PROGRAM's file name and DIRECTORY's project.  Arguments are
+literal strings.  The native terminal starts the user's interactive login
+shell, which loads its startup files and resolves PROGRAM on its PATH.
+Lisp-side `process-environment' changes are not exported to the terminal.
+A missing program is reported by the shell inside the terminal."
+  (unless (and (stringp directory) (file-name-absolute-p directory)
+               (not (file-remote-p directory)) (file-directory-p directory))
+    (user-error "Choose an existing local terminal directory"))
+  (unless (and (stringp program) (> (length program) 0) (sequencep arguments)
+               (seq-every-p (lambda (s) (and (stringp s) (not (string-search "\0" s)))) arguments)
+               (not (string-search "\0" program)))
+    (user-error "Terminal program and arguments must be strings without NUL"))
+  (let* ((default-directory (file-name-as-directory directory))
+         (configuration (current-window-configuration)))
+    (condition-case err
+        (portal-terminal--new
+         nil nil name t (json-serialize (vconcat (list program) arguments))
+         (file-name-nondirectory program))
+      (error (set-window-configuration configuration)
+             (portal-view-sync)
+             (signal (car err) (cdr err))))))
+
+;;;###autoload
+(defun portal-terminal-focus ()
+  "Give this buffer's native terminal keyboard focus."
+  (interactive)
+  ;; A terminal whose program runs elsewhere opens its view once a window
+  ;; shows it, which Emacs runs at redisplay.
+  (when (and portal-terminal--elsewhere (not portal-view--target)
+             (get-buffer-window (current-buffer) t))
+    (redisplay t))
+  (unless (memq (current-buffer) (portal-view-buffers 'terminal))
+    (user-error "No terminal in this buffer"))
+  (portal-view-focus))
+
+(defalias 'portal-terminal-unfocus #'portal-input-unfocus)
+
+(defvar-local portal-terminal--closer nil
+  "A function that ends this terminal in place of closing its view, or nil.
+Called with no argument in the terminal's buffer.  A Rex block's buffer
+ends its block this way, by killing the buffer, which asks first as
+`portal-terminal-confirm-kill' says.")
+(put 'portal-terminal--closer 'permanent-local t)
+
+;;;###autoload
+(defun portal-terminal-close ()
+  "End this buffer's native shell.  Other terminal sessions keep running.
+The buffer stays, saying that the terminal has ended.  In the buffer of
+a Rex block, end the block instead, which kills the buffer: it asks
+first as killing the buffer does, by `portal-terminal-confirm-kill'."
+  (interactive)
+  (portal-terminal--dismiss-quick)
+  (if portal-terminal--closer
+      (funcall portal-terminal--closer)
+    (portal-view-close)))
+
+(defun portal-terminal--kill-query ()
+  "Ask before this terminal's buffer is killed with its program running.
+Return non-nil to kill it.  See `portal-terminal-confirm-kill'.  A
+terminal whose program runs elsewhere, a Rex block's, asks in its own
+way, as only its server can say whether it is busy."
+  (or (not portal-terminal-confirm-kill)
+      portal-terminal--elsewhere
+      (not (portal-terminal-metadata))
+      portal-terminal--exited
+      (y-or-n-p (format "Kill terminal %s and its running shell? " (buffer-name)))))
+
+(defun portal-terminal--dismiss-quick ()
+  "Dismiss the quick panel when it shows this buffer."
+  (when-let* ((window (get-buffer-window (current-buffer))))
+    (when (and portal-terminal--quick-root (eq window (portal-terminal-quick--window)))
+      (save-current-buffer (portal-terminal-quick-dismiss)))))
+
+(defun portal-terminal-close-all ()
+  "End every terminal whose view is open: Portal's shells and Rex blocks.
+Each Rex block among them ends as killing its buffer ends it, asking
+first, by name, about each that may be busy; one kept keeps its buffer.
+Rex blocks never shown in Emacs are left alone.  Quitting Emacs needs
+none of this, and ends no Rex block."
+  (interactive)
+  (dolist (buffer (portal-view-buffers 'terminal))
+    (when (buffer-live-p buffer)
+      (with-current-buffer buffer (portal-terminal-close)))))
+
+
+(defun portal-terminal--switch (buffer)
+  "Select terminal BUFFER and remember the previously selected terminal."
+  (when (window-parameter nil 'portal-terminal-quick)
+    (user-error "Dismiss the quick terminal before switching ordinary terminals"))
+  (let ((previous (current-buffer)))
+    (switch-to-buffer buffer)
+    (unless (eq previous buffer) (setq portal-terminal--last-buffer previous))))
+
+(defun portal-terminal-next (&optional previous)
+  "Select the next terminal in creation order, or PREVIOUS when non-nil."
+  (interactive)
+  (let* ((buffers (portal-terminal-buffers))
+         (index (or (cl-position (current-buffer) buffers) 0)))
+    (unless buffers (user-error "No terminal buffers"))
+    (portal-terminal--switch (nth (mod (+ index (if previous -1 1)) (length buffers)) buffers))))
+(defun portal-terminal-previous ()
+  "Select the previous terminal buffer."
+  (interactive) (portal-terminal-next t))
+(defun portal-terminal-last ()
+  "Select the last terminal used in this pane."
+  (interactive)
+  (unless (memq portal-terminal--last-buffer (portal-terminal-buffers))
+    (user-error "No previous terminal"))
+  (portal-terminal--switch portal-terminal--last-buffer))
+(defun portal-terminal-select-index ()
+  "Select terminal 0 through 9 in creation order, by the digit of the key
+that ran this command, such as s-1."
+  (interactive)
+  (let ((buffer (nth (- (event-basic-type last-command-event) ?0) (portal-terminal-buffers))))
+    (unless buffer (user-error "No terminal at that index"))
+    (portal-terminal--switch buffer)))
+(defvar-local portal-terminal--renamer nil
+  "A function that renames this terminal in place of renaming its buffer, or nil.
+Called with no argument, it returns the name to start from; called with
+a name, it gives the terminal that name.  A Rex block's buffer renames
+its block this way, and its buffer's name follows the block's.")
+(put 'portal-terminal--renamer 'permanent-local t)
+
+(defun portal-terminal-rename (name)
+  "Rename the current terminal buffer to NAME.
+Portal never renames it again: titles and directory changes leave it.
+In the buffer of a Rex block, NAME is the block's new label instead, on
+its server, and the buffer's name follows it."
+  (interactive (list (read-string "Terminal name: " (if portal-terminal--renamer
+                                                        (funcall portal-terminal--renamer)
+                                                      (buffer-name)))))
+  (when portal-terminal--quick-root
+    (user-error "Quick terminals are named by their project"))
+  (if portal-terminal--renamer
+      (funcall portal-terminal--renamer name)
+    (rename-buffer name t)))
+(defun portal-terminal-set-project (directory)
+  "Assign this terminal to the project containing DIRECTORY.
+The assignment lasts until the next one: the shell changing directory
+does not change it.  With a nil DIRECTORY, or interactively with a prefix
+argument, the terminal belongs to no project.  Its name stays as it is."
+  (interactive
+   (list (unless current-prefix-arg
+           (read-directory-name "Project containing: " portal-terminal--directory nil t))))
+  (unless (portal-terminal--p (current-buffer))
+    (user-error "No terminal in this buffer"))
+  (when portal-terminal--quick-root
+    (user-error "Quick terminals belong to the project they were opened for"))
+  (setq portal-terminal--project
+        (and directory (or (portal-project-root directory)
+                           (user-error "No project contains %s" directory))))
+  (message "Terminal project: %s"
+           (if portal-terminal--project (abbreviate-file-name portal-terminal--project) "none")))
+(defun portal-terminal--split (side)
+  "Split toward SIDE and start a new independent shell there."
+  (let ((configuration (current-window-configuration)))
+    (condition-case err
+        (progn (select-window (split-window nil nil side)) (portal-terminal-new))
+      (error (set-window-configuration configuration) (signal (car err) (cdr err))))))
+(defun portal-terminal-split-below ()
+  "Split the pane top/bottom and start a shell in the bottom pane."
+  (interactive) (portal-terminal--split 'below))
+(defun portal-terminal-split-right ()
+  "Split the pane left/right and start a shell in the right pane."
+  (interactive) (portal-terminal--split 'right))
+(defun portal-terminal-kill-pane ()
+  "End this shell and remove its Emacs pane when possible.
+Whether to ask first follows `portal-terminal-confirm-kill'."
+  (interactive)
+  (let ((window (selected-window)))
+    (when (and (kill-buffer (current-buffer)) (window-live-p window) (not (one-window-p t)))
+      (delete-window window))))
+(defun portal-terminal-zoom ()
+  "Toggle the selected pane between its layout and a full-frame view."
+  (interactive)
+  (let ((configuration (frame-parameter nil 'portal-terminal-zoom)))
+    (if configuration
+        (progn (set-frame-parameter nil 'portal-terminal-zoom nil)
+               (set-window-configuration configuration))
+      (set-frame-parameter nil 'portal-terminal-zoom (current-window-configuration))
+      (delete-other-windows))))
+
+(provide 'portal-terminal)
+(require 'portal-terminal-bindings)
+(require 'portal-terminal-quick)
+(require 'portal-terminal-choose)
+;;; portal-terminal.el ends here

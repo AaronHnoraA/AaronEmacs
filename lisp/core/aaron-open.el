@@ -45,6 +45,8 @@ macOS `open', Linux `xdg-open', Windows shell open, or `browse-url' fallback."
 (declare-function eww "eww" (url &optional new-buffer))
 (declare-function +macos/open-target "os/macos/system" (target))
 (declare-function +xwidget/open-url "app/browser/config" (url &rest args))
+(declare-function +browser-egfx-ensure "app/browser/egfx" ())
+(declare-function +browser-egfx-open "app/browser/egfx" (url))
 (declare-function +portal--ensure "term/portal/config" ())
 (declare-function portal-open-url "portal-web" (url))
 (declare-function portal-input-focus "portal-input" ())
@@ -256,10 +258,10 @@ browser opens do not leave empty splits behind."
     (require 'app/browser/config))
   (+xwidget/open-url url :display 'side :reuse-selected reuse-selected))
 
-(defun aaron/open-portal-url (url &optional reuse-selected workspace)
-  "Open URL in a client Portal view, optionally from source WORKSPACE.
-Explicit WORKSPACE URLs use the Remote browser URL boundary."
-  (interactive (browse-url-interactive-arg "Portal URL: "))
+(defun aaron/open-egfx-url (url &optional reuse-selected workspace)
+  "Open URL in an EGFX WebKit window, optionally from source WORKSPACE."
+  (interactive (browse-url-interactive-arg "EGFX URL: "))
+  (require 'app/browser/egfx)
   (require 'remote-core)
   (let ((default-directory temporary-file-directory)
         (process-environment (remote-client-process-environment))
@@ -267,19 +269,40 @@ Explicit WORKSPACE URLs use the Remote browser URL boundary."
         (remote-current-adapter-id nil)
         (remote-current-route nil)
         (remote-current-workspace nil))
-    (remote-require-on-client 'term/portal/config)
-    (+portal--ensure)
-    (remote-require-on-client 'portal-web)
+    (+browser-egfx-ensure)
     (let ((url (aaron-open-normalize-url url)))
       (when workspace
         (remote-require-on-client 'remote-channel)
         (setq url (remote-url-for-client url :workspace workspace)))
       (aaron-open--with-browser-window
-       'portal-web-mode reuse-selected
-       (lambda ()
-         (portal-open-url url)
-         (portal-input-focus)
-         (current-buffer))))))
+       'egfx-browser-mode reuse-selected (lambda () (+browser-egfx-open url))))))
+
+(defun aaron/open-portal-url (url &optional reuse-selected workspace)
+  "Open URL in a client Portal view, optionally from source WORKSPACE.
+Explicit WORKSPACE URLs use the Remote browser URL boundary."
+  (interactive (browse-url-interactive-arg "Portal URL: "))
+  (if (featurep 'portal-ghostty)
+      (aaron/open-egfx-url url reuse-selected workspace)
+    (require 'remote-core)
+    (let ((default-directory temporary-file-directory)
+          (process-environment (remote-client-process-environment))
+          (exec-path (remote-client-exec-path))
+          (remote-current-adapter-id nil)
+          (remote-current-route nil)
+          (remote-current-workspace nil))
+      (remote-require-on-client 'term/portal/config)
+      (+portal--ensure)
+      (remote-require-on-client 'portal-web)
+      (let ((url (aaron-open-normalize-url url)))
+        (when workspace
+          (remote-require-on-client 'remote-channel)
+          (setq url (remote-url-for-client url :workspace workspace)))
+        (aaron-open--with-browser-window
+         'portal-web-mode reuse-selected
+         (lambda ()
+           (portal-open-url url)
+           (portal-input-focus)
+           (current-buffer)))))))
 
 (defun aaron/open-system-target (target)
   "Open TARGET with the operating system."
@@ -321,6 +344,7 @@ Explicit WORKSPACE URLs use the Remote browser URL boundary."
     (pcase backend
       ('eww (aaron/open-eww-url url reuse-selected))
       ('portal (aaron/open-portal-url url reuse-selected))
+      ('egfx (aaron/open-egfx-url url reuse-selected))
       ('xwidget
        (unless (fboundp '+xwidget/open-url)
          (require 'app/browser/config))

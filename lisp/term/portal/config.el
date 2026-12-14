@@ -270,9 +270,10 @@ and back gives it to the view again."
         (remote-current-adapter-id nil)
         (remote-current-route nil)
         (remote-current-workspace nil))
-    (aaron-package-ensure-vc 'portal +portal-package-url
-                          +portal-package-revision)
-    (remote-require-on-client 'portal-terminal)))
+    (unless (featurep 'portal-ghostty)
+      (aaron-package-ensure-vc 'portal +portal-package-url
+                              +portal-package-revision)
+      (remote-require-on-client 'portal-terminal))))
 
 (defun +portal-workspace-context (&optional directory)
   "Return the Remote workspace context for DIRECTORY."

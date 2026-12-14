@@ -134,9 +134,9 @@
    (+performance-refresh-interval . 2.0) (aaron-open-browser-window-size . 0.38)
    (aaron-open-routes
     (url :default portal :menu-default portal :backends
-         (portal xwidget eww system))
+         (portal egfx xwidget eww system))
     (search :default portal :menu-default portal :backends
-            (portal xwidget eww system))
+            (portal egfx xwidget eww system))
     (file :default emacs :menu-default emacs :backends (emacs system))
     (pdf :match ("\\.pdf\\'") :default system :menu-default system :backends
          (emacs system)))

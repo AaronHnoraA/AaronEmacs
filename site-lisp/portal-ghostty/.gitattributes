@@ -1,0 +1,4 @@
+# Preserve the exact upstream notices and the patch's context lines.
+licenses/** -whitespace -text
+licenses/README.md whitespace text
+native/patches/** -whitespace

@@ -234,6 +234,7 @@ product tree instead, where they track the code."
 (config-defvar +noema-backend nil
   "Backend used to display Noema."
   :type '(choice (const :tag "Portal Web" portal)
+                 (const :tag "EGFX WebKit" egfx)
                  (const :tag "xwidget-webkit" xwidget))
   :group '+noema)
 
@@ -657,7 +658,7 @@ Local files are projected to native host paths.  Remote files retain their
   "Ask an existing Jupyter output BUFFER to open PAYLOAD as a tab."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
-      (if (eq major-mode 'portal-web-mode)
+      (if (memq major-mode '(portal-web-mode egfx-browser-mode))
           (+noema-portal-send buffer
                                 (list :type "jupyter-open" :payload payload))
         (when (and (fboundp 'xwidget-webkit-current-session)
@@ -717,7 +718,7 @@ surface.  With FOCUS non-nil, move keyboard focus to the renderer."
              (with-selected-window source-window
                (let* ((existing
                        (pcase +noema-backend
-                         ('portal
+                         ((or 'portal 'egfx)
                           (+noema-portal--session-buffer
                            +noema-jupyter-output-client-id))
                          ('xwidget
@@ -739,7 +740,7 @@ surface.  With FOCUS non-nil, move keyboard focus to the renderer."
                              (+noema-jupyter--output-dispatch buffer payload))
                          (with-selected-window target-window
                            (setq buffer
-                                 (if (eq +noema-backend 'portal)
+                                 (if (memq +noema-backend '(portal egfx))
                                      (+noema-portal-open-client
                                       url +noema-jupyter-output-client-id)
                                    (unless (fboundp '+xwidget/open-url)
@@ -2372,7 +2373,7 @@ When BUFFER is nil, inspect the current buffer."
   (dolist (buffer (buffer-list))
     (when (buffer-live-p buffer)
       (with-current-buffer buffer
-        (when (and (memq major-mode '(xwidget-webkit-mode portal-web-mode))
+        (when (and (memq major-mode '(xwidget-webkit-mode portal-web-mode egfx-browser-mode))
                    (or +noema-buffer-file-name +noema--client-id))
           (let ((name
                  (if (+noema--split-client-p +noema--client-id)
@@ -2439,7 +2440,7 @@ When BUFFER is nil, inspect the current buffer."
            (lambda (buf)
              (and (buffer-live-p buf)
                   (with-current-buffer buf
-                    (and (memq major-mode '(xwidget-webkit-mode portal-web-mode))
+                    (and (memq major-mode '(xwidget-webkit-mode portal-web-mode egfx-browser-mode))
                          (stringp +noema--client-id)
                          (string-equal +noema--client-id client)))))
            (buffer-list))))))
@@ -2491,7 +2492,7 @@ When RENAME is non-nil, rename xwidget buffers to a note-specific name."
             (+direnv-schedule-current-buffer)))
         (add-hook 'kill-buffer-hook #'+noema--cleanup-buffer nil t)
         (when (and rename
-                   (memq major-mode '(xwidget-webkit-mode portal-web-mode))
+                   (memq major-mode '(xwidget-webkit-mode portal-web-mode egfx-browser-mode))
                    (not (equal (buffer-name)
                                +noema--xwidget-forced-name)))
           (rename-buffer +noema--xwidget-forced-name t)
@@ -2506,7 +2507,7 @@ When RENAME is non-nil, rename xwidget buffers to a note-specific name."
       (when (and (eq major-mode 'xwidget-webkit-mode)
                  (fboundp '+noema--setup-native-chrome))
         (+noema--setup-native-chrome))
-      (when (eq major-mode 'portal-web-mode)
+      (when (memq major-mode '(portal-web-mode egfx-browser-mode))
         (+noema--setup-portal-chrome))
       (when changed
         (+noema--refresh-visible-ibuffers)
@@ -2670,7 +2671,7 @@ the \"noema:surface\" session."
 (defun +noema--open-url (url &optional file _force-new)
   "Open Noema URL using `+noema-backend'."
   (pcase +noema-backend
-    ('portal (+noema-portal-open url file))
+    ((or 'portal 'egfx) (+noema-portal-open url file))
     ('xwidget (+noema--open-xwidget url file))
     (_ (user-error "Unsupported Noema backend: %S" +noema-backend))))
 
@@ -2699,7 +2700,7 @@ visible beside it, and reuse an already visible surface window."
                       (eq (window-buffer source-window) source-buffer))
              (let* ((activate (eq (selected-window) source-window))
                     (existing (pcase +noema-backend
-                                ('portal
+                                ((or 'portal 'egfx)
                                  (+noema-portal--session-buffer
                                   "noema:surface"))
                                 ('xwidget
@@ -3039,7 +3040,7 @@ carry optional initial anchor coordinates."
                       (success nil))
                  (setq target-window (+noema--split-window direction))
                  (unwind-protect
-                     (let ((buffer (if (eq +noema-backend 'portal)
+                     (let ((buffer (if (memq +noema-backend '(portal egfx))
                                        (+noema-portal-open-client url client file)
                                      (+xwidget/open-url
                                       url :id client :display 'current
@@ -3129,17 +3130,16 @@ waits for a response in the invoking Emacs command."
 ;;;###autoload
 (defun +noema--standalone-slide-file ()
   "Return the Markdown file shown by the current standalone Slide view."
-  (when (or (eq major-mode 'portal-web-mode)
-            (and (eq major-mode 'xwidget-webkit-mode)
-                 (fboundp '+xwidget-current-url)))
-    (when-let* ((url (if (eq major-mode 'portal-web-mode)
-                         portal-web--url
-                       (+xwidget-current-url)))
-                (path (url-filename (url-generic-parse-url url))))
-      (when (and (string-match-p "\\`/slides\\(?:[?#]\\|\\'\\)" path)
-                 (string-match "[?&]file=\\([^&#]+\\)" path))
-        (let ((file (url-unhex-string (match-string 1 path))))
-          (and (+noema--markdown-file-p file) file))))))
+  (when-let* ((url (pcase major-mode
+                    ('portal-web-mode portal-web--url)
+                    ('egfx-browser-mode (bound-and-true-p egfx-browser--url))
+                    ('xwidget-webkit-mode
+                     (when (fboundp '+xwidget-current-url) (+xwidget-current-url)))))
+              (path (url-filename (url-generic-parse-url url))))
+    (when (and (string-match-p "\\`/slides\\(?:[?#]\\|\\'\\)" path)
+               (string-match "[?&]file=\\([^&#]+\\)" path))
+      (let ((file (url-unhex-string (match-string 1 path))))
+        (and (+noema--markdown-file-p file) file)))))
 
 ;;;###autoload
 (defun +noema/back ()
@@ -3633,7 +3633,7 @@ and every renderer uses the same `runHostCommand' pause implementation."
        (with-current-buffer buffer
          (when (or +noema-buffer-file-name
                    +noema--client-id
-                   (and (memq major-mode '(xwidget-webkit-mode portal-web-mode))
+                   (and (memq major-mode '(xwidget-webkit-mode portal-web-mode egfx-browser-mode))
                         (string-prefix-p "*Noema" (buffer-name buffer))))
            (kill-buffer buffer)))))
    (buffer-list))
