@@ -17,6 +17,8 @@
 (defvar tab-line-exclude-modes)
 (defvar tab-line-tab-map)
 (defvar +portal-popup-instance-p)
+(defvar-local +tab-line-controls nil
+  "Clickable controls displayed before the current window's buffer tabs.")
 (defvar +tab-line-terminal-order nil
   "Ordinary Portal terminals in user-selected order, by buffer identity.")
 
@@ -451,7 +453,7 @@ appear in two panes at once."
   (and (buffer-live-p buffer)
        (with-current-buffer buffer
          (let ((name (buffer-name buffer))
-               (note (+tab-bar--buffer-file-name)))
+               (note (or (+tab-bar--buffer-file-name) +tab-line-controls)))
            (and (not (derived-mode-p 'dashboard-mode))
                 ;; Honor the standard tab-line opt-outs so packages that
                 ;; mark helper buffers (agent sessions, popups) stay hidden.
@@ -760,8 +762,13 @@ When MAX-WIDTH is non-nil, adapt the label width to the current window."
 (defun +tab-line-display-name (buffer &optional max-width)
   "Return the display name used for BUFFER in the centered tab line.
 When MAX-WIDTH is non-nil, use it to shrink labels in narrow windows."
-  (let* ((name (buffer-name buffer))
-         (label-width (+tab-line-label-width max-width)))
+  (let* ((file (with-current-buffer buffer
+                 (when +tab-line-controls (+tab-bar--buffer-file-name))))
+         (name (if file (file-name-nondirectory file) (buffer-name buffer)))
+         (label-width (if (and file (eq buffer (current-buffer)))
+                          (max (+tab-line-label-width max-width)
+                               (min 48 (- (or max-width (window-body-width)) 4)))
+                        (+tab-line-label-width max-width))))
     (if (<= (string-width name) label-width)
         name
       (concat
@@ -897,11 +904,12 @@ Keep the current buffer visible and expand around it while space allows."
     segments))
 
 (defun +tab-line-content ()
-  "Return the centered buffer tabs content segments."
-  (let ((buffers (+tab-line-buffer-list)))
-    (when buffers
-      (+tab-line-fit-buffers buffers
-                               (max 12 (- (window-body-width) 2))))))
+  "Return the controls and buffer tabs for the current window."
+  (when-let* ((buffers (+tab-line-buffer-list)))
+    (let ((width (- (window-body-width) 2
+                    (+tab-line-segments-width +tab-line-controls))))
+      (append +tab-line-controls
+              (+tab-line-fit-buffers buffers (max 12 width))))))
 
 (defun +tab-line--flatten-strings (value)
   "Flatten string or nested list VALUE without dropping text properties."

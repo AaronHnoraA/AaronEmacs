@@ -1810,33 +1810,35 @@ blocks with no defined order, so Noema reinstalls from the mode hook."
         (save-window-excursion
           (delete-other-windows)
           (with-current-buffer page
-            (setq-local major-mode 'portal-web-mode
+            (setq-local major-mode 'egfx-browser-mode
                         +noema--client-id "focus-test"))
           (switch-to-buffer page)
           (let ((right (split-window-right)))
             (set-window-buffer right page)
             (select-window right)
-            (cl-letf (((symbol-function '+portal--focus-selected-window)
-                       (lambda (_frame &optional _changed)
+            (cl-letf (((symbol-function 'egfx-browser-focus-web)
+                       (lambda ()
                          (setq focused (selected-window)))))
               (+noema-portal-focus page))
             (should (eq (selected-window) right))
             (should (eq focused right))))
       (when (buffer-live-p page) (kill-buffer page)))))
 
-(ert-deftest +noema-portal-focus-gained-notifies-editor ()
-  "Portal's focus transition sends Noema's existing editor focus command."
+(ert-deftest +noema-native-web-focus-notifies-editor ()
+  "Entering a Noema WebView sends the existing editor focus command."
   (require 'noema/bridge/portal)
-  (let ((page (generate-new-buffer "*Noema Portal focus event*"))
+  (let ((page (generate-new-buffer "*Noema WebKit focus event*"))
         commands)
     (unwind-protect
-        (with-current-buffer page
-          (setq-local major-mode 'portal-web-mode
+        (save-window-excursion
+          (switch-to-buffer page)
+          (setq-local major-mode 'egfx-browser-mode
                       +noema--client-id "focus-event-test")
-          (cl-letf (((symbol-function '+noema/command)
+          (cl-letf (((symbol-function 'egfx-browser-focus-web) #'ignore)
+                    ((symbol-function '+noema/command)
                      (lambda (command &optional _detail)
                        (push command commands))))
-            (run-hooks '+portal-focus-gained-hook))
+            (+noema-portal-focus page))
           (should (equal commands '("focus"))))
       (when (buffer-live-p page) (kill-buffer page)))))
 
@@ -1884,13 +1886,13 @@ g, l, q and Escape were Portal reload/back, quit-window and the Meta prefix."
           (let ((source-window (selected-window))
                 (page-window (split-window-right)))
             (with-current-buffer page
-              (setq-local major-mode 'portal-web-mode
+              (setq-local major-mode 'egfx-browser-mode
                           +noema--client-id "windmove-test"))
             (set-window-buffer page-window page)
             (select-window page-window)
-            (cl-letf (((symbol-function '+portal--focus-selected-window)
-                       (lambda (frame &optional _changed)
-                         (setq focused-frame frame)
+            (cl-letf (((symbol-function 'egfx-browser-focus-web)
+                       (lambda ()
+                         (setq focused-frame (selected-frame))
                          (cl-incf focus-count))))
               (noema--focus-selected-window-after-move source-window))
             (should (eq focused-frame (selected-frame)))
@@ -4781,7 +4783,7 @@ selection untouched, so the pane keeps being reported as background."
         sent opened)
     (unwind-protect
         (with-temp-buffer
-          (setq-local major-mode 'portal-web-mode)
+          (setq-local major-mode 'egfx-browser-mode)
           (setq-local +noema--client-id "portal-note")
           (setq-local +noema-buffer-file-name file)
           (should (noema-md-bridge-pane-p))
@@ -4813,7 +4815,7 @@ that is current: that turned every Wiki open button into
         created)
     (unwind-protect
         (with-temp-buffer
-          (setq-local major-mode 'portal-web-mode)
+          (setq-local major-mode 'egfx-browser-mode)
           (setq-local +noema--client-id "noema:surface")
           (should (+noema-portal-buffer-p (current-buffer)))
           (should-not (+noema-portal-buffer-p nil))
@@ -4836,7 +4838,7 @@ that is current: that turned every Wiki open button into
     (unwind-protect
         (progn
           (with-current-buffer pane
-            (setq-local major-mode 'portal-web-mode)
+            (setq-local major-mode 'egfx-browser-mode)
             (setq-local +noema--client-id "portal-reload")
             (setq-local +noema-buffer-file-name file))
           (should (memq pane (+noema--undisplayed-buffers)))

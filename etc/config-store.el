@@ -54,7 +54,7 @@
    (+noema-publish-cv-dir . "/Users/hc/.emacs.d/publish/CV")
    (+noema-publish-state-dir . "/Users/hc/.emacs.d/var/noema/publish")
    (+noema-publish-root . "/Users/hc/.emacs.d/publish") (+session-auto-save)
-   (+noema-web-port . 50815) (+noema-backend . portal)
+   (+noema-web-port . 50815) (+noema-backend . egfx)
    (+noema-latex-export-engine . "codex") (+noema-latex-export-agent . "codex")
    (+noema-latex-export-agy-model . "gemini-4-neon") (+noema-latex-export-agy-effort . "high")
    (+noema-latex-export-max-attempts . 3) (+noema-codex-model . "gpt-5.6-terra")
@@ -133,10 +133,10 @@
    (+performance-record-directory . "/Users/hc/.emacs.d/var/performance/")
    (+performance-refresh-interval . 2.0) (aaron-open-browser-window-size . 0.38)
    (aaron-open-routes
-    (url :default portal :menu-default portal :backends
-         (portal egfx xwidget eww system))
-    (search :default portal :menu-default portal :backends
-            (portal egfx xwidget eww system))
+    (url :default egfx :menu-default egfx :backends
+         (egfx xwidget eww system))
+    (search :default egfx :menu-default egfx :backends
+            (egfx xwidget eww system))
     (file :default emacs :menu-default emacs :backends (emacs system))
     (pdf :match ("\\.pdf\\'") :default system :menu-default system :backends
          (emacs system)))

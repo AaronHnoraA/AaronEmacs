@@ -56,6 +56,8 @@ Each element is a cons cell of the form (PACKAGE . SPEC).")
   (unless package--initialized
     (dolist (entry aaron-package-vendored)
       (setf (alist-get (car entry) package-pinned-packages) "site-lisp"))
+    ;; Retired Portal installs expose the same native feature names as Ghostty.
+    (setf (alist-get 'portal package-load-list) '(nil))
     ;; A quickstart generated before vendoring may refer to an ELPA checkout.
     (setq package-quickstart-file
           (expand-file-name "var/package-quickstart.el" user-emacs-directory))

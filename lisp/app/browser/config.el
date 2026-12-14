@@ -14,6 +14,7 @@
 (require 'url-parse)
 (require 'easymenu)
 (require 'aaron-open)
+(require 'app/browser/egfx)
 
 (declare-function +macos/open-url "os/macos/system" (url))
 (declare-function +windows/close-window "ui/windows/config" ())
@@ -27,14 +28,12 @@
 (declare-function aaron-open-normalize-url "aaron-open" (url))
 (declare-function +noema/switch-buffer-menu "noema/bridge/config" (event))
 (declare-function +noema/task-manager "noema/bridge/config" ())
-(declare-function portal-web-reload "portal-web" ())
 (declare-function +browser-egfx-ensure "app/browser/egfx" ())
 (declare-function egfx-browser-bookmark-jump "egfx-browser" (bookmark))
 (declare-function egfx-browser-reload "egfx-browser" (&optional ignore-cache))
 (declare-function bookmark-get-bookmark "bookmark" (bookmark &optional noerror))
 (declare-function bookmark-get-handler "bookmark" (bookmark))
 (defvar bookmark-current-bookmark)
-(defvar portal-web-bookmark--reuse)
 (defvar egfx-browser--url)
 (declare-function nerd-icons-mdicon "nerd-icons" (icon-name &rest args))
 (declare-function nerd-icons-codicon "nerd-icons" (icon-name &rest args))
@@ -587,7 +586,7 @@ When FORCE-NEW is non-nil, replace the old buffer for ID."
 
 (defun +xwidget--nav-button (label action help &optional area right-action)
   "Return a propertized line button for LABEL, ACTION, and HELP.
-AREA is `mode-line' by default; pass `header-line' for header buttons.
+AREA is `mode-line' by default.
 RIGHT-ACTION, when non-nil, receives the mouse event on right click."
   (let ((map (make-sparse-keymap)))
     (define-key map (vector (or area 'mode-line) 'mouse-1)
@@ -606,7 +605,8 @@ RIGHT-ACTION, when non-nil, receives the mouse event on right click."
     (propertize (concat " " label " ")
                 'mouse-face 'mode-line-highlight
                 'help-echo help
-                'local-map map)))
+                'local-map map
+                'keymap map)))
 
 (defun +xwidget/noema-buffer-menu (event)
   "Choose an undisplayed Noema buffer from a webpage header button."
@@ -635,7 +635,7 @@ RIGHT-ACTION, when non-nil, receives the mouse event on right click."
           (vector "Forward  [f]" forward t)))
    event))
 
-(defun +xwidget--header-history-and-popup (back forward buffer-menu)
+(defun +xwidget--header-history-and-popup (back forward buffer-menu &optional area)
   "Return one history button and one shared popup button.
 BACK is the history button's primary action; right click exposes BACK and
 FORWARD together.  The popup button's right click opens BUFFER-MENU."
@@ -644,13 +644,13 @@ FORWARD together.  The popup button's right click opens BUFFER-MENU."
     (+xwidget--mode-line-icon 'codicon "nf-cod-history" "hist")
     back
     "Back [b] · right click: Back / Forward [f]"
-    'header-line
+    (or area 'header-line)
     (lambda (event) (+xwidget--history-menu event back forward)))
    (+xwidget--nav-button
     (+xwidget--mode-line-icon 'codicon "nf-cod-layout_panel" "pop")
     #'+xwidget/show-popup
     "Show popup [C-c C-e] · right click: Noema buffers"
-    'header-line buffer-menu)))
+    (or area 'header-line) buffer-menu)))
 
 (defun +xwidget--window-menu-item (label command)
   "Return an easy-menu item for LABEL and COMMAND."
@@ -829,7 +829,6 @@ FORWARD together.  The popup button's right click opens BUFFER-MENU."
   "Return the current browser backend symbol, or nil."
   (cond
    ((derived-mode-p 'eww-mode) 'eww)
-   ((eq major-mode 'portal-web-mode) 'portal)
    ((derived-mode-p 'egfx-browser-mode) 'egfx)
    ((eq major-mode 'xwidget-webkit-mode) 'xwidget)
    (t nil)))
@@ -838,18 +837,13 @@ FORWARD together.  The popup button's right click opens BUFFER-MENU."
   "Return the current page URL for the active browser backend."
   (pcase (+browser-current-backend)
     ('eww (+eww-get-url))
-    ('portal (and (boundp 'portal-web--url) portal-web--url))
     ('egfx (and (boundp 'egfx-browser--url) egfx-browser--url))
     ('xwidget (+xwidget-get-url))
     (_ nil)))
 
 (defun +browser--jump-portal-bookmark-a (original bookmark)
   "Open a saved Portal BOOKMARK using the active EGFX browser route."
-  (if (and (or (featurep 'portal-ghostty)
-               (derived-mode-p 'egfx-browser-mode)
-               (eq (plist-get (cdr (assq 'url aaron-open-routes)) :default) 'egfx))
-           (not (buffer-live-p (bound-and-true-p portal-web-bookmark--reuse)))
-           (eq (bookmark-get-handler bookmark) 'portal-web-bookmark-jump))
+  (if (eq (bookmark-get-handler bookmark) 'portal-web-bookmark-jump)
       (progn
         (require 'app/browser/egfx)
         (+browser-egfx-ensure)
@@ -897,8 +891,6 @@ window, avoiding orphan browser buffers/windows."
   (cond
    ((derived-mode-p 'eww-mode)
     (call-interactively #'eww-reload))
-   ((eq major-mode 'portal-web-mode)
-    (call-interactively #'portal-web-reload))
    ((derived-mode-p 'egfx-browser-mode)
     (call-interactively #'egfx-browser-reload))
    ((eq major-mode 'xwidget-webkit-mode)
@@ -1012,10 +1004,6 @@ window, avoiding orphan browser buffers/windows."
   (define-key xwidget-webkit-edit-mode-map (kbd "M-w") #'+windows/close-window)
   (define-key xwidget-webkit-mode-map (kbd "W") #'+xwidget/to-eww)
   (add-hook 'xwidget-webkit-mode-hook #'+xwidget-setup-control-line))
-
-(with-eval-after-load 'portal-web
-  (define-key portal-web-mode-map (kbd "M-w") #'+windows/close-window)
-  (define-key portal-web-mode-map (kbd "M-r") #'+browser/refresh-current-content))
 
 
 

@@ -1325,7 +1325,7 @@ Portal 用它保留 Ghostty 集成资源和客户端 shell 的目录事件，再
 程序退出；未知退出码仍保留为未知，不据此认定 transport 断开。
 Portal 沿用原有退出关闭设置，Remote 只结束其资源登记，不改变窗口和焦点策略。
 
-Portal Web 的网页与 native module 属于客户端。其统一 URL 打开入口与 Portal
+EGFX WebKit 的网页和原生模块属于客户端。其统一 URL 打开入口与 Portal-Ghostty
 首次加载使用客户端 cwd、环境和 PATH，不继承发起操作的远端 buffer；普通 URL 的
 `localhost` 和 `file:///` 仍指客户端。远端服务地址须经 workspace channel 暴露后
 打开，不能仅因当前 buffer 在远端就改写所有 URL。

@@ -3,19 +3,19 @@
 ## 范围
 
 本文定义 Doom modeline 左端的 Evil 状态显示、主题取色和窗口生命周期。
-Portal 原生视图的键盘归属按 [窗口生命周期](window-lifecycle.md) 处理。
+原生视图的键盘归属按 [窗口生命周期](window-lifecycle.md) 处理。
 
 ## 模型
 
 普通 Emacs buffer 在活动窗口显示 Evil 状态色块与 powerline 箭头，其余
-Doom modeline 段和点击入口保持原样。Portal Web（含 Noema Markdown）和
-Portal 终端用 `[app]` / `[emacs]` 表示谁接收键盘，不显示 Evil 状态色块。
+Doom modeline 段和点击入口保持原样。EGFX WebKit（含 Noema Markdown）和
+Portal-Ghostty 用底栏圆点表示谁接收键盘。
 状态色从当前主题的 face 前景色中按感知色差选取。
 
 ## 契约
 
 - **C1 状态含义**：活动窗口的普通 Evil buffer 显示状态文字和箭头；
-  Portal 原生视图即使内部 Evil 状态为 `normal`，也只显示键盘归属标记。
+  原生 WebKit 和 Ghostty 视图的底栏显示键盘归属。
 - **C2 主题配色**：状态色优先拉开与 mode line 底色和其他状态色的距离；
   换主题后重选并刷新箭头缓存。TTY 或无 XPM 时保留状态文字，不绘制图像。
 - **C3 布局生命周期**：启用 Doom 时，将已打开且仍用原 `main` 布局的

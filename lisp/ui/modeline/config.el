@@ -124,11 +124,12 @@ alist (ROLE . COLOR); roles beyond the candidates reuse the farthest one."
 ;;; Segments
 
 (defun +modeline--state ()
-  "Return the relevant Evil state, or nil for native Portal input."
+  "Return the relevant Evil state in buffers with Emacs input routing."
   (and (bound-and-true-p evil-local-mode)
        ;; Portal owns its input routing even when Evil still says `normal'.
        ;; Its [app]/[emacs] tag is the authoritative keyboard state.
-       (not (bound-and-true-p portal-input-mode))
+       (not (or (bound-and-true-p portal-input-mode)
+                (derived-mode-p 'egfx-browser-mode)))
        (assq evil-state +modeline-states)
        evil-state))
 

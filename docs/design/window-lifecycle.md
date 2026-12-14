@@ -7,7 +7,7 @@ buffer 时显示什么。它覆盖普通 buffer、Portal 终端、Noema 页面�
 ## 范围
 
 - 管：关视图、结束 buffer、关窗口、关 frame，以及之后窗口显示什么；切换
-  Perspective 工作区时选区的生命周期；原生视图（Portal 终端、Portal Web 上的
+  Perspective 工作区时选区的生命周期；原生视图（Portal-Ghostty、EGFX 上的
   Noema 页面）与 Emacs 之间谁拿键盘。
 - 不管：buffer 内容的保存与撤销；Remote 断开时 buffer 的处理（见
   [remote-framework.md](remote-framework.md)）；Emacs 作为后台应用时的隐藏（见
@@ -45,7 +45,7 @@ buffer：目前包括 `Fundamental`、minibuffer、JSONRPC 事件和 Emacs Lisp 
 | 种类 | 例子 | 能否同时在多个窗口 | 判定 |
 | --- | --- | --- | --- |
 | 普通 | 文件、Dired、帮助、输出 | 能 | 默认 |
-| 单实例 | Portal 终端、Portal Web、Excalidraw、Noema 页面、xwidget 网页 | 不能：原生视图只能在一个窗口里，显示到别处会把它移走 | `+buffer-single-instance-p` |
+| 单实例 | Portal-Ghostty、EGFX 网页（含 Noema 页面）、xwidget 网页 | 不能：原生视图只能在一个窗口里，显示到别处会把它移走 | `+buffer-single-instance-p` |
 | popup | popper 弹窗、Portal popup 终端、Eshell 与统一监控浮窗 | 由 popup 管理器决定 | `popper`、`+portal-popup-instance-p`、posframe child frame |
 | 占位 | `*scratch*`、Dashboard、主目录 Dired | 能 | 名字或 mode |
 
@@ -359,7 +359,7 @@ Agent 的选择、取消和窗口返回测试在 `test/agent-display-audit-tests
 ## 已知差距
 
 - **G5** C9 只对 Portal 终端有测试；Noema 页面（每个 frame 有自己的编辑页）与
-  Portal Web 是否满足 C9 尚未核对。
+  EGFX WebKit 的 C9 尚未核对。
 
 ## 待定设计
 

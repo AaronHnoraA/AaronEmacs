@@ -1,0 +1,153 @@
+--- a/egfx_webview_macos.m
++++ b/egfx_webview_macos.m
+@@ -1546,21 +1546,12 @@
+-	/* Ctrl+g always escapes back to Emacs/terminal immediately, discarding active IME preedit. */
+-	if (has_ctrl && !has_cmd && !has_opt) {
+-		NSString *ch = [ev.charactersIgnoringModifiers lowercaseString];
+-		if ([ch isEqualToString:@"g"]) {
+-			if ([self egfxHasMarkedText]) {
+-				NSResponder *fr = self.window ? self.window.firstResponder : nil;
+-				if ([fr isKindOfClass:[NSView class]] && [(NSView *) fr inputContext])
+-					[[(NSView *) fr inputContext] discardMarkedText];
+-				else if ([self inputContext])
+-					[[self inputContext] discardMarkedText];
+-			}
+-			[self evaluateJavaScript:[NSString stringWithUTF8String:egfx_wv_escape_active_js(false)]
+-			       completionHandler:nil];
+-			if ([self egfxInStandaloneHost]) {
+-				[(id) self.window.delegate egfxHostReturnFocus];
+-			} else {
+-				if (self.owner)
+-					self.owner->allow_web_focus = false;
+-				egfx_macos_restore_emacs_focus(self);
+-			}
+-			return YES;
++	NSString *ch = [ev.charactersIgnoringModifiers lowercaseString];
++	BOOL quit = has_ctrl && !has_cmd && !has_opt && [ch isEqualToString:@"g"];
++	BOOL return_to_emacs = ![self egfxInStandaloneHost] && has_cmd
++		&& !has_ctrl && !has_opt && !has_shift && [ch isEqualToString:@"."];
++	/* Embedded Emacs uses Cmd+. to leave WebKit. Ctrl+g also works in the standalone host. */
++	if (quit || return_to_emacs) {
++		if ([self egfxHasMarkedText]) {
++			NSResponder *fr = self.window ? self.window.firstResponder : nil;
++			if ([fr isKindOfClass:[NSView class]] && [(NSView *) fr inputContext])
++				[[(NSView *) fr inputContext] discardMarkedText];
++			else if ([self inputContext])
++				[[self inputContext] discardMarkedText];
+@@ -1567,0 +1559,10 @@
++		[self evaluateJavaScript:[NSString stringWithUTF8String:egfx_wv_escape_active_js(false)]
++		       completionHandler:nil];
++		if ([self egfxInStandaloneHost]) {
++			[(id) self.window.delegate egfxHostReturnFocus];
++		} else {
++			if (self.owner)
++				self.owner->allow_web_focus = false;
++			egfx_macos_restore_emacs_focus(self);
++		}
++		return YES;
+@@ -1570,28 +1571,20 @@
+-	/* Unmodified Esc escapes back to Emacs/terminal unless IME is composing text. */
+-	if (ev.keyCode == 53 && !has_cmd && !has_ctrl && !has_opt && !has_shift) {
+-		if (![self egfxHasMarkedText]) {
+-			if ([self egfxInStandaloneHost]) {
+-				NSWindow *hostWin = self.window;
+-				[self evaluateJavaScript:
+-				 @"(function(){var a=document.activeElement;"
+-				  "var ed=!!(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT'||a.isContentEditable));"
+-				  "var dlg=!!document.querySelector('dialog[open],[role=\"dialog\"][aria-modal=\"true\"]');"
+-				  "if(window.__egfxBridge&&window.__egfxBridge.escapeActive)window.__egfxBridge.escapeActive(true);"
+-				  "else if(ed&&a.blur)a.blur();"
+-				  "return (ed||dlg)?'1':'0';})()"
+-				       completionHandler:^(id res, NSError *err) {
+-					(void) err;
+-					if (![res isKindOfClass:[NSString class]]
+-					    || ![(NSString *) res isEqualToString:@"1"]) {
+-						if (hostWin && hostWin.delegate
+-						    && [hostWin.delegate respondsToSelector:@selector(egfxHostReturnFocus)]) {
+-							[(id) hostWin.delegate egfxHostReturnFocus];
+-						}
+-					}
+-				}];
+-			} else {
+-				if (self.owner)
+-					self.owner->allow_web_focus = false;
+-				[self evaluateJavaScript:[NSString stringWithUTF8String:egfx_wv_escape_active_js(true)]
+-				       completionHandler:nil];
+-				egfx_macos_restore_emacs_focus(self);
++	/* A page embedded in Emacs receives Escape as a real WebKit key event. */
++	if ([self egfxInStandaloneHost] && ev.keyCode == 53
++	    && !has_cmd && !has_ctrl && !has_opt && !has_shift
++	    && ![self egfxHasMarkedText]) {
++		NSWindow *hostWin = self.window;
++		[self evaluateJavaScript:
++		 @"(function(){var a=document.activeElement;"
++		  "var ed=!!(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT'||a.isContentEditable));"
++		  "var dlg=!!document.querySelector('dialog[open],[role=\"dialog\"][aria-modal=\"true\"]');"
++		  "if(window.__egfxBridge&&window.__egfxBridge.escapeActive)window.__egfxBridge.escapeActive(true);"
++		  "else if(ed&&a.blur)a.blur();"
++		  "return (ed||dlg)?'1':'0';})()"
++		       completionHandler:^(id res, NSError *err) {
++			(void) err;
++			if (![res isKindOfClass:[NSString class]]
++			    || ![(NSString *) res isEqualToString:@"1"]) {
++				if (hostWin && hostWin.delegate
++				    && [hostWin.delegate respondsToSelector:@selector(egfxHostReturnFocus)]) {
++					[(id) hostWin.delegate egfxHostReturnFocus];
++				}
+@@ -1599,2 +1592,2 @@
+-			return YES;
+-		}
++		}];
++		return YES;
+@@ -1604,0 +1598,20 @@
++- (BOOL)egfxForwardPaneKey:(NSEvent *)ev
++{
++	if ([self egfxInStandaloneHost] || [self egfxInExternalFullscreen]
++	    || [self egfxHasMarkedText])
++		return NO;
++	NSEventModifierFlags route_flags = NSEventModifierFlagCommand | NSEventModifierFlagControl
++		| NSEventModifierFlagOption | NSEventModifierFlagShift;
++	if ((ev.modifierFlags & route_flags) != NSEventModifierFlagCommand
++	    || ev.keyCode < 123 || ev.keyCode > 126)
++		return NO;
++	NSWindow *win = self.window;
++	if (self.owner)
++		self.owner->allow_web_focus = false;
++	egfx_macos_restore_emacs_focus(self);
++	if (win.firstResponder == self || [self egfxIsFocusedInWindow])
++		return NO;
++	[NSApp postEvent:ev atStart:YES];
++	return YES;
++}
++
+@@ -1608 +1621 @@
+-		if ([self egfxHandleEscapeKey:ev])
++		if ([self egfxHandleEscapeKey:ev] || [self egfxForwardPaneKey:ev])
+@@ -1691,0 +1705,3 @@
++			        || [ch isEqualToString:@"d"]
++			        || [ch isEqualToString:@"g"]
++			        || [ch isEqualToString:@"p"]
+@@ -1718 +1734,2 @@
+-	if ([self egfxHandleEscapeKey:ev])
++	if ([self egfxHandleEscapeKey:ev]
++	    || ([self egfxIsFocusedInWindow] && [self egfxForwardPaneKey:ev]))
+@@ -1757,12 +1774,3 @@
+-	if ([self egfxIsFocusedInWindow] && ![self egfxInExternalFullscreen]
+-	    && ![self egfxHasMarkedText]) {
+-		if ([self egfxInStandaloneHost]) {
+-			[(id) self.window.delegate egfxHostReturnFocus];
+-			return;
+-		}
+-		if (self.owner)
+-			self.owner->allow_web_focus = false;
+-		[self evaluateJavaScript:[NSString stringWithUTF8String:egfx_wv_escape_active_js(true)]
+-		       completionHandler:nil];
+-		egfx_macos_restore_emacs_focus(self);
+-		return;
++	if ([self egfxInStandaloneHost] && [self egfxIsFocusedInWindow]
++	    && ![self egfxInExternalFullscreen] && ![self egfxHasMarkedText]) {
++		[(id) self.window.delegate egfxHostReturnFocus];
+@@ -1770 +1778,2 @@
+-	[super cancelOperation:sender];
++	/* WKWebView can ask for the default Escape command after DOM dispatch.
++	   It has no superclass implementation of cancelOperation:. */

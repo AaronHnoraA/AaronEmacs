@@ -17,35 +17,31 @@ make emacs-binary-verify   # 检查 Emacs、emacsclient、NS、模块与 xwidget
 安装脚本先校验下载文件的 SHA256，再安装并验证；失败会恢复原 App。
 升级前退出正在运行的 Emacs。`brew upgrade` 和 Nix 更新不会安装或升级 Emacs。
 
-## Portal 的 Ghostty 外观
+## Portal-Ghostty 与 EGFX WebKit
 
-终端字体、20pt 字号、Catppuccin Mocha 背景 `#1E1E2E` 与 87% 不透明度
-由 `lisp/core/aaron-ui/ghostty.conf` 管理，并链接到 `~/.config/ghostty/config`。
-原生桥接改动放在 `config/portal-local.patch`，并登记在
-`config/package-patches.el`。`package-vc` 安装时自动应用补丁；统一包升级先撤销补丁，
-升级后再应用。新版源码若与补丁冲突，升级会明确报错，需调整补丁后重试。
-补丁让终端读取这份 Ghostty 配置，字号以它为准，不跟随 Emacs 默认字体（上游
-`portal-terminal-text-size-follows-emacs` 因此不适用）。终端命令写进该终端自己的
-Ghostty 配置（`command = shell:…`），不放进 surface 选项：libghostty 对 surface
-命令强制 `wait-after-command`，退出后会停在 “Press any key”，Emacs 收不到退出。
-终端里 Cmd-V 与右键菜单的 Paste 走同一条 Ghostty `paste_from_clipboard`（复制的文件粘成路径，带 bracketed paste），取不到内容时才退回纯文本。
-单独重建 Portal 时运行：
+终端源码和本地定制在 `site-lisp/portal-ghostty/`。终端默认样式由
+`lisp/core/aaron-ui/ghostty.conf` 管理，包括 20pt 字号、Catppuccin Mocha
+背景和 87% 不透明度。构建时如果 Ghostty 配置路径为空，构建脚本会在该处
+创建链接。也可以通过 `PORTAL_GHOSTTY_CONFIG` 指定配置路径。Cmd-V 和右键
+Paste 使用 Ghostty 的剪贴板操作，支持文件路径和 bracketed paste。
 
 ```sh
-make portal-build
+make portal-ghostty-build
+make portal-ghostty-test
 ```
 
-Portal 由 `package-vc` 锁定版本管理。`elpa/portal` 是加载入口，包的 VC 工作树
-由其中的 `:vc-dir` 指向 `site-lisp/portal`。`make portal-build` 同样经由通用
-补丁助手检查并应用补丁；不要直接在 VC 工作树保留未导出到补丁的改动。
+重新构建后，重启 Emacs 以载入新的原生模块。日常网页、搜索、Noema 和 HTML
+预览使用 EGFX WebKit。浏览器首次使用时按 `package-lock.el` 安装
+`egfx-browser`。macOS 首次打开时从该源码构建浏览器原生模块，构建需要
+Xcode Command Line Tools。输入调整只应用到临时构建目录。离线使用可将锁定
+版本的 checkout 放到 `var/egfx-browser/source`。浏览器的常规数据默认存放在
+`var/egfx-browser/profile`，Noema 页面使用临时的 WebKit 数据存储。
+`xwidget-webkit` 可显式选择。
 
 其他 VC 包需要本地补丁时，把 `git diff` 导出到 `config/`，再在
 `config/package-patches.el` 登记 `(包名 . "config/补丁.patch")`。
-`make install` 会给新安装的包应用补丁；`M-x aaron/package-upgrade-all` 会在升级前
+`make install` 会给新安装的包应用补丁。`M-x aaron/package-upgrade-all` 会在升级前
 撤销、升级后重放。补丁冲突会停止升级并保留具体 Git 错误，修好补丁再继续。
-
-构建后重启 Emacs 才能载入新的原生模块。Portal 终端与 Noema Portal 页面共用
-`portal-input`；`xwidget-webkit` 只在显式选择该浏览后端时加载。
 
 改动终端的 Remote 适配后运行 `make terminal-remote-test`（已纳入 `make remote-test`）。
 `make remote-url-test` 检查明确来源的 URL 映射、项目资源复用、恢复后的句柄读取及

@@ -18,3 +18,11 @@ lockf -k -t 0 "$build_dir/.build.lock" /bin/sh -ec '
     cmake -G Ninja -S "$source_dir" -B "$build_dir" "$@"
     cmake --build "$build_dir"
 ' portal-ghostty "$source_dir" "$build_dir" "$@"
+
+# Keep the configured appearance on fresh installations without replacing a
+# user's Ghostty configuration.
+ghostty_config="${XDG_CONFIG_HOME:-$HOME/.config}/ghostty/config"
+if [ ! -e "$ghostty_config" ] && [ ! -L "$ghostty_config" ]; then
+    mkdir -p "$(dirname -- "$ghostty_config")"
+    ln -s "$source_dir/../../lisp/core/aaron-ui/ghostty.conf" "$ghostty_config"
+fi

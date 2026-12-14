@@ -321,16 +321,13 @@ Graph 搜索框支持全文词和
 
 ### Noema 页面里的 Emacs 按键
 
-Noema 默认由 Portal Web 承载，与 Portal 终端共用 `portal-input`：按键穿透、
-`Cmd` 到 Emacs `Meta` 的转换，以及切换窗口后的自动聚焦由同一层处理。
-在视图里按 `M-x`（或任何打开 minibuffer 的组合键）后，键盘留在 Emacs：之后的命令
-都在 Emacs 里执行，直到 `RET` / 点击回到视图，或移到别的窗口再回来；不打开
-minibuffer 的快捷键执行完仍回到视图。`Cmd-.` 同样把键盘留给 Emacs。
-Noema 只补充编辑器命令映射。顶栏的返回、前进、刷新、编辑器聚焦和菜单按钮
-属于 Emacs。刷新（顶栏按钮、`r`、命令面板 Refresh from disk）先保存草稿、从磁盘重载，
+Noema 默认由 EGFX WebKit 承载。底栏圆点显示键盘归属。按 `RET` 或点击页面
+把键盘交给 WebKit。`Esc` 交给当前页面，`Cmd-.` 把键盘交回 Emacs。
+顶部工作区栏同时显示当前文件名、历史、弹窗、刷新、编辑器动作和窗口菜单。
+刷新（顶栏按钮、`r`、命令面板 Refresh from disk）先保存草稿、从磁盘重载，
 再重算由笔记画出的全部内容：公式、Mermaid、TikZ（包括渲染失败的块）、代码高亮、
 KaTeX 宏、笔记索引、链接与标签补全和 snippet；保存后的自动重载不清这些缓存。`xwidget` 仍可显式选择；以下专门说明它的旧键盘桥接行为。
-Portal 与 xwidget 的 Noema 菜单都能打开 Task Manager、Wiki Home、页面工具和导出；
+EGFX 与 xwidget 的 Noema 菜单都能打开 Task Manager、Wiki Home、页面工具和导出；
 未显示的 Noema 页面可从顶栏页面列表切回。
 
 在 xwidget 后端，所有 Noema 页面（md 编辑器、Jupyter output、Wiki、Agenda、Config、Slides）都把 `H-`（Option）
@@ -1069,7 +1066,7 @@ Google 登录；`/resume`、`C-c A h` 与 Manager 历史已统一列出 agy 的�
 - `SPC o P`
   `+portal/terminal`，在当前窗口打开原生 Ghostty 视图，shell 属于当前 target
   和目录（客户端需 macOS GUI）。在终端用 `M-x +portal/open-terminal-url` 打开
-  它输出的 localhost 网页，远端服务经所属项目的转发进入客户端 Portal Web。
+  它输出的 localhost 网页，远端服务经所属项目的转发进入客户端 EGFX WebKit。
 
 普通 Portal 终端在窗口顶部有独立的终端标签组；全局工作区栏不占用顶行。
 终端标签不混入普通文件标签或 popup 标签。

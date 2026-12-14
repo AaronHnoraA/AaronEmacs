@@ -2,11 +2,10 @@
 
 ;;; Commentary:
 ;;
-;; Load Portal's terminal feature on demand; web views use the same native core.
+;; Load the in-tree Portal-Ghostty terminal on demand.
 
 ;;; Code:
 
-(require 'aaron-packages)
 (require 'general)
 (require 'cl-lib)
 (require 'seq)
@@ -53,15 +52,7 @@
 (defvar vertico--input)
 (defvar vertico-sort-override-function)
 
-(defconst +portal-package-url "https://github.com/xiaoxinghu/portal.git"
-  "Portal package repository.")
-
-(defconst +portal-package-revision
-  "0fbb934bcf9ba00b16b984e370be8f08c44ec560"
-  "Portal revision checked for this configuration.")
-
-(aaron-package-register-vc
- 'portal `(:url ,+portal-package-url :rev ,+portal-package-revision))
+(add-to-list 'load-path (expand-file-name "site-lisp/portal-ghostty" user-emacs-directory))
 
 (defvar-local +portal-target-directory nil
   "Logical directory belonging to this routed Portal terminal.")
@@ -259,21 +250,12 @@ and back gives it to the view again."
           #'+portal--focus-selected-window 90)
 (add-hook 'post-command-hook #'+portal--focus-after-command 90)
 (defun +portal--ensure ()
-  "Load only Portal's terminal feature in a supported graphical Emacs."
+  "Load Portal-Ghostty in a supported graphical Emacs."
   (unless (and (eq system-type 'darwin)
                (version<= "31.1" emacs-version)
                (display-graphic-p))
-    (user-error "Portal needs graphical macOS Emacs 31.1 or newer"))
-  (let ((default-directory temporary-file-directory)
-        (process-environment (remote-client-process-environment))
-        (exec-path (remote-client-exec-path))
-        (remote-current-adapter-id nil)
-        (remote-current-route nil)
-        (remote-current-workspace nil))
-    (unless (featurep 'portal-ghostty)
-      (aaron-package-ensure-vc 'portal +portal-package-url
-                              +portal-package-revision)
-      (remote-require-on-client 'portal-terminal))))
+    (user-error "Portal-Ghostty needs graphical macOS Emacs 31.1 or newer"))
+  (remote-require-on-client 'portal-ghostty))
 
 (defun +portal-workspace-context (&optional directory)
   "Return the Remote workspace context for DIRECTORY."

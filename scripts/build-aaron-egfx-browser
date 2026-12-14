@@ -1,0 +1,18 @@
+#!/bin/sh
+# Build EGFX's macOS WebKit provider with AaronEmacs's native input policy.
+set -eu
+
+browser_native=$1
+egfx_include=$2
+output=$3
+emacs_bin=$4
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+output_dir=$(dirname -- "$output")
+mkdir -p "$output_dir"
+build=$(mktemp -d "$output_dir/.build.XXXXXXXX")
+trap 'rm -rf -- "$build"' EXIT
+cp "$browser_native/Makefile" "$browser_native/"*.c "$browser_native/"*.h \
+    "$browser_native/egfx_webview_macos.m" "$build/"
+patch -d "$build" -p1 <"$root/config/egfx-browser-macos-input.patch"
+make -C "$build" EMACS="$emacs_bin" EGFX_INCLUDE="$egfx_include" egfx-browser-webview.dylib
+mv -f "$build/egfx-browser-webview.dylib" "$output"

@@ -10,7 +10,7 @@
   Quick Look、文件进出剪贴板；通知与 Dock 角标；顶层 frame 的顶边拖动。
 - 不管：键位与修饰键、帧外观、性能调节（`os/macos/config.el`）；输入法
   （`os/macos/input.el`）；隐藏、Dock 策略与后台应用（`config/background/config.el`，
-  见 `AGENT.md` “Background application”）；Noema 页面和 Portal Web 内部的拖放与
+  见 `AGENT.md` “Background application”）；Noema 页面和 EGFX WebKit 内部的拖放与
   粘贴，它们属于 WebKit，由 Noema 负责。
 
 ## 模型

@@ -25,7 +25,7 @@ REMOTE_TEST_BATCH = $(EMACS) --batch -Q --eval '(setq user-emacs-directory (file
 UI_TOKEN_FILE = site-lisp/noema/src/styles/aaron-ui-tokens.css
 UI_TOKEN_BATCH = $(EMACS) --batch -Q -L lisp/core/aaron-ui -l lisp/core/aaron-ui/aaron-ui.el
 
-.PHONY: macos-test default help up setup setup-full bootstrap-health install emacs-binary-install emacs-binary-update emacs-binary-verify portal-build remote-ikernel-install lock audit-lock doctor build build-force \
+.PHONY: macos-test default help up setup setup-full bootstrap-health install emacs-binary-install emacs-binary-update emacs-binary-verify portal-ghostty-build remote-ikernel-install lock audit-lock doctor build build-force \
         noema-web-build \
         compile compile-byte compile-byte-force compile-native compile-native-force \
         clean clean-build clean-elc clean-eln clean-eln-stale clean-state state-backup state-restore state-baseline state-check test-baseline test-check \
@@ -51,7 +51,7 @@ help:
 	  '  make emacs-binary-install Install pinned prebuilt Emacs+ into /Applications' \
 	  '  make emacs-binary-update  Update and install the latest official Emacs+ binary' \
 	  '  make emacs-binary-verify  Verify installed Emacs and CLI entry points' \
-	  '  make portal-build         Link Ghostty config and build local Portal' \
+	  '  make portal-ghostty-build Build the in-tree Ghostty terminal' \
 	  '  make remote-ikernel-install  Install the vendored remote_ikernel into Anaconda' \
 	  '  make lock                 Export the current package set back into package-lock.el' \
 	  '  make audit-lock           Compare installed packages against package-lock.el' \
@@ -170,9 +170,6 @@ emacs-binary-update:
 
 emacs-binary-verify:
 	EMACS_BINARY_VERSION='$(EMACS_BINARY_VERSION)' scripts/install-emacs-binary --verify
-
-portal-build:
-	@EMACS='$(EMACS)' ./scripts/build-portal-local
 
 .PHONY: portal-ghostty-build portal-ghostty-test portal-ghostty-gui-test
 portal-ghostty-build:
@@ -436,10 +433,10 @@ terminal-remote-live:
 	$(BATCH) -l test/terminal-remote-live.el --eval '(ert-run-tests-batch-and-exit "^terminal-remote-live-")'
 
 terminal-remote-gui-live:
-	sh site-lisp/portal/test/gui-ert.sh --init-directory=$(CURDIR) -l $(CURDIR)/early-init.el -l $(CURDIR)/init.el -l $(CURDIR)/test/terminal-remote-live.el --eval '(portal-gui-ert-start "^terminal-remote-live-native-")'
+	sh site-lisp/portal-ghostty/test/gui-ert.sh --init-directory=$(CURDIR) -l $(CURDIR)/early-init.el -l $(CURDIR)/init.el -l $(CURDIR)/test/terminal-remote-live.el --eval '(portal-gui-ert-start "^terminal-remote-live-native-")'
 
 terminal-ui-regression-live:
-	sh site-lisp/portal/test/gui-ert.sh --init-directory=$(CURDIR) -l $(CURDIR)/early-init.el -l $(CURDIR)/init.el -l $(CURDIR)/test/terminal-ui-regression-live.el --eval '(portal-gui-ert-start "^terminal-ui-regression-")'
+	sh site-lisp/portal-ghostty/test/gui-ert.sh --init-directory=$(CURDIR) -l $(CURDIR)/early-init.el -l $(CURDIR)/init.el -l $(CURDIR)/test/terminal-ui-regression-live.el --eval '(portal-gui-ert-start "^terminal-ui-regression-")'
 
 agent-delegation-test:
 	$(BATCH) -l test/agent-delegation-tests.el --eval '(ert-run-tests-batch-and-exit "agent-delegation-")'

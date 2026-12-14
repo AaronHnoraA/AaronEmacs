@@ -462,7 +462,7 @@ prevent restoration; unrelated Winner history never selects the restore point."
                  (get-buffer-window-list buffer nil t))))
 
 (defcustom +single-instance-modes
-  '(portal-terminal-mode portal-web-mode portal-excalidraw-mode
+  '(portal-terminal-mode egfx-browser-mode
     xwidget-webkit-mode)
   "Major modes whose buffers can be shown in only one window at a time.
 A native view or an xwidget cannot be in two windows; showing it elsewhere

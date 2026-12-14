@@ -5,6 +5,13 @@
 (require 'aaron-open)
 (require 'app/browser/egfx)
 
+(ert-deftest egfx-browser-route-is-the-default-web-host ()
+  (require 'noema/bridge/config)
+  (should (eq (aaron-open-resolve-backend 'url) 'egfx))
+  (should (eq (aaron-open-resolve-backend 'search) 'egfx))
+  (should (eq (aaron-open-resolve-backend 'url 'portal) 'egfx))
+  (should (eq +noema-backend 'egfx)))
+
 (ert-deftest egfx-browser-route-opens-in-the-selected-pane-on-request ()
   (save-window-excursion
     (let ((window (selected-window))
@@ -87,7 +94,44 @@
             (should (eq (+noema-portal--session-buffer client) page))
             (with-current-buffer page
               (should +noema-portal-keys-mode)
-              (should (equal header-line-format '(:eval (+noema--portal-header-line))))))
+              (should-not header-line-format)
+              (should (= (length +tab-line-controls) 5))))
         (kill-buffer page)))))
+
+(ert-deftest egfx-browser-route-puts-noema-file-and-controls-in-one-top-row ()
+  (require 'noema/bridge/config)
+  (save-window-excursion
+    (let ((page (generate-new-buffer "*Noema: documentation…*")))
+      (unwind-protect
+          (progn
+            (delete-other-windows)
+            (switch-to-buffer page)
+            (setq-local major-mode 'egfx-browser-mode
+                        +noema-buffer-file-name "/tmp/documentation-center.md")
+            (+noema--setup-portal-chrome)
+            (should-not header-line-format)
+            (let* ((segments (+tab-line-format))
+                   (text (mapconcat #'substring-no-properties segments "")))
+              (let ((first (string-search "documentation-center.md" text)))
+                (should first)
+                (should-not (string-search "documentation-center.md" text (1+ first))))
+              (should
+               (commandp
+                (lookup-key (get-text-property 0 'local-map (car +tab-line-controls))
+                            [tab-line mouse-1])))))
+        (kill-buffer page)))))
+
+(ert-deftest egfx-browser-route-prefers-its-pinned-source-over-an-installed-release ()
+  (let* ((user-emacs-directory (file-name-as-directory (make-temp-file "egfx-pinned-" t)))
+         (cached (expand-file-name "var/egfx-browser/source" user-emacs-directory))
+         (elsewhere (expand-file-name "installed/egfx-browser.el" user-emacs-directory))
+         (load-path (copy-sequence load-path)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'locate-library) (lambda (&rest _) elsewhere))
+                  ((symbol-function '+browser-egfx--pinned-checkout-p)
+                   (lambda (directory) (equal directory cached))))
+          (+browser-egfx--ensure-package)
+          (should (equal (car load-path) cached)))
+      (delete-directory user-emacs-directory t))))
 
 (provide 'egfx-browser-route-tests)

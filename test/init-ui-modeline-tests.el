@@ -8,27 +8,24 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'doom-modeline)
-(require 'portal-web)
+(require 'app/browser/egfx)
 (require 'ui/modeline/config)
 
-(ert-deftest modeline-c1-portal-web-shows-keyboard-owner-instead-of-evil-state ()
-  "A Noema Portal Web view has one meaningful input state."
+(ert-deftest modeline-c1-webkit-shows-keyboard-owner-instead-of-evil-state ()
+  "An EGFX WebKit view has one meaningful input state."
   (with-temp-buffer
-    (portal-web-mode)
-    (setq-local evil-local-mode t
+    (setq-local major-mode 'egfx-browser-mode
+                evil-local-mode t
                 evil-state 'normal)
+    (+browser-egfx--mode-setup-h)
     (should-not (+modeline--state))
     (cl-letf (((symbol-function 'doom-modeline--active) (lambda () t)))
       (should-not (doom-modeline-segment--+modeline-state)))
-    ;; Portal shows the keyboard's owner as a light: lit while the view has
-    ;; it, dimmed while Emacs has it (portal-input-mode-line-light).
-    (cl-letf (((symbol-function 'portal-input--focused-p) (lambda () t)))
-      (should (eq (get-text-property 0 'face (portal-input--mode-line-process))
-                  'portal-mode-line-app)))
-    (cl-letf (((symbol-function 'portal-input--focused-p) (lambda () nil)))
-      (should (eq (get-text-property 0 'face (portal-input--mode-line-process))
-                  'portal-mode-line-emacs)))
-    (should-not (+modeline--state))))
+    (should (equal mode-line-process '(:eval (+browser-egfx--keyboard-owner))))
+    (setq-local egfx-browser--web-focused t)
+    (should (eq (get-text-property 0 'face (+browser-egfx--keyboard-owner)) 'success))
+    (setq-local egfx-browser--web-focused nil)
+    (should (eq (get-text-property 0 'face (+browser-egfx--keyboard-owner)) 'shadow))))
 
 (ert-deftest modeline-c3-doom-main-upgrades-existing-buffers-and-preserves-special ()
   "Late Doom activation updates only buffers using its old main layout."

@@ -266,28 +266,28 @@ generation 变化会精确清空 10 分钟有界 LRU。Node 只转发窄 mention
 lisp/noema/bridge/config.el
   进程、buffer/session、公开命令和 UI 装配
 lisp/noema/bridge/portal.el
-  Portal Web 页面、client 复用、焦点与宿主消息
+  EGFX WebKit 页面、client 复用、焦点与宿主消息
 site-lisp/noema/lisp/noema-md-bridge.el
-  Portal / xwidget 共用的页面选区、保存回执、Emacs 源 buffer 与 Agent 动作
+  EGFX / xwidget 共用的页面选区、保存回执、Emacs 源 buffer 与 Agent 动作
 site-lisp/noema/lisp/noema-xwidget-keys.el
   md/xwidget 输入、焦点、Undo/Redo、Shift-Tab 与 Emacs windmove 焦点修复
 ```
 
-Noema 默认在 Portal Web 中打开。任务管理器、Wiki Home、导出、页面工具和
+Noema 默认在 EGFX WebKit 中打开。任务管理器、Wiki Home、导出、页面工具和
 AI 发送都经页面 client 的宿主命令路由，不依赖 xwidget 的脚本执行。
 任务管理器按任务 ID 更新卡片。自动轮询和手动刷新保留进度与 Agent 审阅各自的展开状态，新增日志会直接显示在已展开的列表里。
 发送选区、光标行或整篇笔记时，页面先保存并报告范围；Emacs 只在收到
 该 client 的保存回执后读取磁盘和启动 Agent。Emacs 源 buffer 保存后
-通知显示同一笔记的 Portal 与 xwidget 页面重载，页面有未保存草稿时仍保留草稿。
+通知显示同一笔记的 EGFX 与 xwidget 页面重载，页面有未保存草稿时仍保留草稿。
 当外部修改使页面保存发生版本冲突时，发送操作报告具体的保存错误并保留草稿。
 普通刷新先尝试保存；版本冲突时打开磁盘版本与页面草稿的比较视图，由人选择
 继续编辑、采用磁盘版本或以草稿覆盖磁盘版本。覆盖以比较时读取的磁盘
 版本或修改时间为前提再次核对，期间有新修改则拒绝覆盖。显式带前缀的 `refresh-file` 采用磁盘
 版本，不先写草稿；读取失败仍保留草稿。
 
-按键桥迁移时保留了原命令名和调用协议。Cmd+方向键不经 Emacs/windmove
-转发，由 CodeMirror/WebKit 保持原生编辑行为。
-Portal 页面的 Emacs 顶栏圆形箭头调用 `+noema/refresh`，先尝试保存草稿，再从磁盘
+按键桥保留原命令名和调用协议。macOS 的 EGFX 原生视图将 Cmd+方向键交给
+Emacs 的 windmove。Esc 由 WebKit 页面处理，Cmd-. 把键盘交还 Emacs。
+EGFX 页面的 Emacs 顶栏圆形箭头调用 `+noema/refresh`，先尝试保存草稿，再从磁盘
 重读当前笔记并保留光标；它不是浏览器整页重载。xwidget 顶栏的对应按钮才
 调用网页重载，提示文字须区分这两种动作。
 

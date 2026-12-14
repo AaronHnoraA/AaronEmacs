@@ -426,8 +426,8 @@ Dape 原生 `dape-restart` 重启。
   `M-t` / `Cmd-t` 在任何 buffer 打开终端选择器，当前终端不出现在自己的候选列表里。
   `Enter` 在当前窗口、`Shift-Enter` 在右侧、`Cmd-Enter` 在下方、`Cmd+Shift+Enter`
   在新 frame 打开；已有终端会从旧窗口移出。普通 `Enter` 选择 popup 终端则切换对应弹窗。
-- Portal 锁定在 `package-lock.el` 的 VC revision，源码和已经验证的构建存放在
-  `site-lisp/portal/`（不纳入本仓库）。首次在新机器安装时依 Portal 提示构建原生模块。
+- Portal-Ghostty 源码在本仓库的 `site-lisp/portal-ghostty/`。
+  首次使用或更新原生代码后运行 `make portal-ghostty-build`，再启动 Emacs。
 
 ## 6.1 数据库 / SQL
 

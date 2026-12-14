@@ -10,11 +10,9 @@ desktop session to exercise the real terminal. The build uses CMake, Ninja,
 the running Emacs version's module headers and the upstream pinned Swift and
 Ghostty dependencies. Runtime artifacts are in `var/portal-ghostty/`.
 
-Open a fresh graphical Emacs with this entry point to try the native package
-in isolation. Once loaded before the AaronEmacs configuration, the package
-also supplies its regular terminal entry points, including Remote routing.
-Use that configuration only in a separate validation process while the daily
-configuration still relies on Portal's browser and hosted applications.
+AaronEmacs loads this package on demand for all native terminals, including
+Remote workspaces, popups and project terminals. To start a terminal from a
+fresh graphical Emacs without loading AaronEmacs, run:
 
 ```sh
 emacs -Q -l "$PWD/site-lisp/portal-ghostty/portal-ghostty.el" -f portal-terminal-new

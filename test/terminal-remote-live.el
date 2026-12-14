@@ -238,9 +238,8 @@
                   (setq default-directory "/fs:unrelated-url-recovery-callback:/project/")
                   (setq web (aaron/open-portal-url source nil workspace)))
                 (push web buffers)
-                (let ((handle (buffer-local-value 'portal-web--target web)))
-                  (terminal-remote-live--wait
-                   (lambda () (equal (plist-get (portal--inspect handle) :title) after)))))
+                (terminal-remote-live--wait
+                 (lambda () (equal (plist-get (egfx-browser-state web) :title) after))))
               (princ (format "Target HTTP after forward recovery: target=%s forwarded=%s browser=%s\n"
                              target (and group t) (and browser t)) #'external-debugging-output)
               (remote-workspace-close workspace)
@@ -306,11 +305,10 @@
         (princ "Native terminal restarted\n" #'external-debugging-output)
         (with-temp-buffer
           (setq default-directory child)
-          (let ((web (aaron/open-portal-url "data:text/html,<title>Remote Portal Web</title><p>client view</p>")))
+          (let ((web (aaron/open-portal-url "data:text/html,<title>Remote EGFX WebKit</title><p>client view</p>")))
             (push web buffers)
-            (let ((handle (buffer-local-value 'portal-web--target web)))
-              (terminal-remote-live--wait
-               (lambda () (equal (plist-get (portal--inspect handle) :title) "Remote Portal Web"))))))
+            (terminal-remote-live--wait
+             (lambda () (equal (plist-get (egfx-browser-state web) :title) "Remote EGFX WebKit")))))
         (remote-workspace-close workspace)
         (should-not (buffer-live-p buffer))
         (should-not (portal--inspect target-handle))))))
@@ -346,9 +344,8 @@
                 (setq default-directory "/fs:unreachable-url-callback:/other-project/")
                 (setq web (+portal/open-terminal-url url terminal)))
               (push web buffers)
-              (let ((handle (buffer-local-value 'portal-web--target web)))
-                (terminal-remote-live--wait
-                 (lambda () (equal (plist-get (portal--inspect handle) :title) title))))
+              (terminal-remote-live--wait
+               (lambda () (equal (plist-get (egfx-browser-state web) :title) title)))
               (should (process-live-p server))
               (when-let* ((resource (remote-workspace-find-resource workspace 'channel-group)))
                 (setq group (remote-workspace-resource-value resource))
