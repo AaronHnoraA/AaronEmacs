@@ -111,29 +111,13 @@ docs/                 两个仓库的全部文档，入口 docs/README.md：guid
 | --- | --- |
 | 应用 | Agent Shell、Agent Flow、研究和项目管理各自定义工作流。 |
 | 应用控制 | Elisp 模型、命令、ACP/MCP、Remote 和异步 I/O 持有状态与执行权限。应用动作可由 Emacs 命令调用。 |
-| 界面框架 | 复杂 GUI 使用 Flutter/Dart，由 `site-lisp/emacs-flutter/` 和 EGFX 接入。Aaron UI 提供主题、浮窗和界面集成。 |
-| 展示与集成 | 原生 Buffer 处理编辑、选择、搜索和补全。Flutter Markdown、SVG 和 Emacs 图像展示内容，Native Canvas 接收外部像素，Portal.el 承载 WebKit、Ghostty 等已有集成。 |
+| 界面框架 | Agent Shell 正文通过 `site-lisp/webview-canvas/` 在 EGFX 原生 WebView 中显示。会话管理器、队列和文档使用原生 Emacs Buffer。 |
+| 展示与集成 | Emacs 负责编辑、选择、搜索和补全。Portal.el 承载已有的 WebKit、Ghostty 和 Noema 集成。 |
 | 宿主 | GNU Emacs 管理 Buffer、Window、Frame、输入与 redisplay。 |
 
-应用模型和命令由所属模块维护。Flutter 通过异步接口订阅所需状态，将操作交给已登记的 Emacs 命令。
-Portal.el 管理 macOS 原生视图。
-浏览器、Ghostty 与 Noema 等现有集成可直接经 Portal 进入 Emacs。
-组件选型、挂载入口和验证见 [Aaron UI 契约](design/elegant-ui.md#渲染后端与公共-api)。
-
-### 演进顺序
-
-1. 在独立项目中用同一个 Counter 验证 Flutter 软件渲染到 Canvas 和 macOS
-   原生 Flutter View。优先复用上游的 Emacs、Flutter SDK 和 Engine 二进制，
-   由 macOS CI 构建项目自身的演示与原生模块。
-2. 以现有入口验收 Flutter 界面。Agent Shell 复用 `acp.el` 与现有会话能力，
-   验证长会话、分屏、缩放、中文输入、滚动、重开和异常恢复。
-   [Agent Shell 现状与验收](design/agent-management.md#agent-shell-聊天-ui-重写)
-3. Agent Flow 按节点编辑组件选 Flutter 或 Portal。交互 HTML 继续通过 Portal
-   展示，宿主事件桥仅开放明确登记的操作。
-
-两个 Flutter 后端的呈现成本与交互能力由原型实测决定。
-研究图、无限画布、数学和量子线路优先从已有工具或 SVG 出发。Jupyter、PDF、多媒体
-沿用各自的编辑与展示入口，按具体交互需求选用 EGFX 或 Native Canvas。
+应用模块持有模型、状态和命令。Agent Shell 通过异步 WebView 通道发送变更，接收已登记的操作。
+[Agent Shell WebView](works/agent-shell-webview.md) 记录挂载入口和验收。
+研究图、无限画布、数学、量子线路、Jupyter、PDF 与多媒体沿用各自的入口。
 
 ## Emacs ↔ Noema 边界
 

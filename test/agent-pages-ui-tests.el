@@ -1,11 +1,11 @@
 ;;; agent-pages-ui-tests.el --- Agent page presentation contracts -*- lexical-binding: t; -*-
 (require 'ert)
-(require 'tools/agent/manager-flutter)
+(require 'tools/agent/manager)
 (require 'tools/agent/queue)
 (require 'tools/agent/selection)
 
 (ert-deftest agent-pages-c54-usage-renders-reported-metrics ()
-  (let* ((usage (+agent-manager-flutter--usage
+  (let* ((usage (+agent-manager--usage
                 '(:name "Parser review" :agent "codex" :root "/tmp/project/"
                   :usage (:model "Fixture model" :context-used 144000 :context-size 200000
                           :input 5200 :output 2800 :cached-read 10000 :cached-write 400
@@ -17,7 +17,7 @@
       (should (member metric metrics)))))
 
 (ert-deftest agent-pages-c54-missing-usage-does-not-render-a-zero-meter ()
-  (let ((usage (+agent-manager-flutter--usage
+  (let ((usage (+agent-manager--usage
                 '(:name "Waiting for usage"
                   :usage (:context-used 0 :context-size 0 :input 0 :output 0)))))
     (should-not (plist-get usage :fraction))

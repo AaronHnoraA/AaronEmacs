@@ -1,8 +1,8 @@
-;;; lang/lean/infoview.el --- Lean 4 xwidget infoview via transparent LSP proxy -*- lexical-binding: t -*-
+;;; lang/lean/infoview.el --- Lean 4 WebView infoview via transparent LSP proxy -*- lexical-binding: t -*-
 
 ;;; Commentary:
 ;; Displays the official @leanprover/infoview React component in a RIGHT-SIDE
-;; side window using xwidget-webkit.  The infoview runs inside lean-proxy.mjs,
+;; side window using the Emacs Web Runtime.  The infoview runs inside lean-proxy.mjs,
 ;; which is the language server's transport — a transparent JSON-RPC passthrough to
 ;; `lake serve' that also serves the infoview over HTTP+SSE.  Emacs only sends
 ;; cursor position; document sync is handled entirely by lsp-mode through the proxy.
@@ -32,13 +32,18 @@
 (declare-function lean--proxy-forget-gateway-binding "lang/lean/config" (root))
 (declare-function lean--proxy-available-p "lang/lean/config")
 (declare-function lean--proxy-node-command "lang/lean/config" (root))
+(declare-function ewv-open "ewv" (&rest options))
+(declare-function ewv-buffer "ewv" (view))
+(declare-function ewv-current "ewv" ())
+(declare-function ewv-view-url "ewv" (view))
+(declare-function ewv-navigate "ewv" (view url))
+(declare-function ewv-eval-js "ewv" (view script &optional callback))
+(declare-function webview-canvas-available-p "webview-canvas" (&optional frame))
 (declare-function xwidget-webkit-browse-url "xwidget" (url &optional new-session))
 (declare-function xwidget-webkit-current-session "xwidget" ())
 (declare-function xwidget-webkit-execute-script "xwidget" (xwidget script))
 (declare-function xwidget-webkit-goto-uri "xwidget" (xwidget uri))
-(declare-function xwidget-at "xwidget" (pos))
-(declare-function xwidget-buffer "xwidget" (xwidget))
-(defvar xwidget-list)
+(declare-function xwidgetp "xwidget" (object))
 (declare-function lsp--path-to-uri "lsp-mode" (path))
 (declare-function lsp--uri-to-path "lsp-mode" (uri))
 (declare-function lsp--cur-position "lsp-mode" ())
@@ -56,19 +61,19 @@
                          user-emacs-directory)))
   "Directory containing lean-proxy.mjs and the Vite dist/.")
 
-(defvar lean--iv--xwidget-buffers (make-hash-table :test #'equal)
-  "Hash table: project-root → live infoview xwidget buffer.")
+(defvar lean--iv--webview-buffers (make-hash-table :test #'equal)
+  "Hash table: project-root → live infoview WebView buffer.")
 
-(defvar lean--iv--xwidget-ports (make-hash-table :test #'equal)
-  "Hash table: project-root → proxy port currently loaded in its xwidget.
+(defvar lean--iv--webview-ports (make-hash-table :test #'equal)
+  "Hash table: project-root → proxy port currently loaded in its WebView.
 Each language-server start allocates a fresh proxy on a fresh port, so this
 records which one a page is actually showing.")
 
 (defvar-local lean--iv--root nil
   "(FILE . ROOT) for this buffer; the root is asked for on every command.")
 
-(defvar-local lean--iv--xwidget-buf nil
-  "The xwidget buffer associated with this lean-mode source buffer.")
+(defvar-local lean--iv--webview-buf nil
+  "The WebView buffer associated with this lean-mode source buffer.")
 
 (defvar-local lean--iv--cursor-timer nil
   "Debounce timer for syncing cursor position to the infoview.")
@@ -158,12 +163,10 @@ records which one a page is actually showing.")
 (defun lean-iv-sync-theme-h ()
   "Apply the current Emacs theme to every live Lean infoview."
   (maphash
-   (lambda (_root buf)
-     (when-let* (((buffer-live-p buf))
-                 (xw (lean--iv-xwidget-of buf)))
-       (ignore-errors
-         (xwidget-webkit-execute-script xw (lean--iv-theme-script)))))
-   lean--iv--xwidget-buffers))
+   (lambda (root buffer)
+     (when-let* ((view (lean--iv-view-of buffer)))
+       (lean--iv-eval view (gethash root lean--iv--webview-ports) (lean--iv-theme-script))))
+   lean--iv--webview-buffers))
 
 (add-hook 'after-load-theme-hook #'lean-iv-sync-theme-h)
 
@@ -175,16 +178,20 @@ records which one a page is actually showing.")
         (expand-file-name "dist/index.html" lean--iv--script-dir))
        (lean--proxy-node-command default-directory)))
 
-(defun lean-iv-xwidget-p ()
-  "Return non-nil if this frame can display a native xwidget-webkit."
+(defun lean-iv-webview-p ()
+  "Return non-nil if this frame can display a native application WebView."
   (and (display-graphic-p)
-       (require 'xwidget nil t)
-       (featurep 'xwidget-internal)
-       (fboundp 'xwidget-webkit-browse-url)))
+       (require 'ewv nil t)
+       (webview-canvas-available-p)))
+
+(defun lean-iv-xwidget-p ()
+  "Return non-nil when this frame supports the legacy xwidget renderer."
+  (and (display-graphic-p) (require 'xwidget nil t)
+       (featurep 'xwidget-internal) (fboundp 'xwidget-webkit-browse-url)))
 
 (defun lean-iv-available-p ()
-  "Return non-nil if the xwidget infoview can run in the current buffer."
-  (and (lean-iv-xwidget-p)
+  "Return non-nil if the infoview can run in the current buffer."
+  (and (or (lean-iv-webview-p) (lean-iv-xwidget-p))
        (lean-iv-node-p)))
 
 (defun lean--iv-project-root ()
@@ -290,91 +297,78 @@ records which one a page is actually showing.")
 
 ;; ── Xwidget buffer management ─────────────────────────────────────────────────
 
-(defun lean--iv-xwidget-of (buf)
-  "Return the xwidget object inside BUF, or nil."
-  (when (buffer-live-p buf)
-    (or (with-current-buffer buf
-          (when (fboundp 'xwidget-webkit-current-session)
-            (ignore-errors (xwidget-webkit-current-session))))
-        (with-current-buffer buf
-          (when (fboundp 'xwidget-at)
-            (ignore-errors
-              (or (xwidget-at (point-min))
-                  (xwidget-at (point-max))))))
-        (when (and (boundp 'xwidget-list)
-                   (fboundp 'xwidget-buffer))
-          (seq-find (lambda (xw)
-                      (eq (ignore-errors (xwidget-buffer xw)) buf))
-                    xwidget-list)))))
+(defun lean--iv-view-of (buffer)
+  "Return BUFFER's application view, if it is live."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (cond ((and (derived-mode-p 'xwidget-webkit-mode) (fboundp 'xwidget-webkit-current-session))
+             (ignore-errors (xwidget-webkit-current-session)))
+            ((fboundp 'ewv-current) (ewv-current))))))
 
-(defun lean--iv-project-xwidget-buf (&optional root)
-  "Return the live project infoview xwidget buffer for ROOT, or nil."
+(defun lean--iv-project-webview-buffer (&optional root)
+  "Return the live project infoview buffer for ROOT or the current project."
   (let* ((root (or root (lean--iv-project-root)))
-         (buf  (and root (gethash root lean--iv--xwidget-buffers))))
-    (when (and (buffer-live-p buf)
-               (lean--iv-xwidget-of buf))
-      buf)))
+         (buffer (and root (gethash root lean--iv--webview-buffers))))
+    (when (lean--iv-view-of buffer) buffer)))
 
-(defun lean--iv-make-xwidget-buf (url name)
-  "Browse URL in a new xwidget-webkit session; rename buffer to NAME."
-  (let (xbuf)
+(defun lean--iv-show-buffer (buffer)
+  "Display Lean BUFFER in its side window without taking editor focus."
+  (display-buffer-in-side-window
+   buffer
+   `((side . right)
+     (slot . 1)
+     (window-width . ,(if (boundp 'lean-info-window-width) lean-info-window-width 84))
+     (dedicated . t)
+     (window-parameters . ((no-other-window . t))))))
+
+(defun lean--iv-eval (view port script)
+  "Apply SCRIPT to VIEW only while it displays the proxy at PORT."
+  (when (and view (integerp port))
+    (let ((checked (format "if (location.origin === %s) { %s }"
+                           (json-encode (format "http://127.0.0.1:%d" port)) script)))
+      (if (and (fboundp 'xwidgetp) (xwidgetp view))
+          (xwidget-webkit-execute-script view checked)
+        (ewv-eval-js view checked)))))
+
+(defun lean--iv-create-buffer (url name)
+  "Create the best available Infoview presentation for URL."
+  (cond
+   ((lean-iv-webview-p)
+    (ewv-buffer (ewv-open :url url :name name :display-function #'lean--iv-show-buffer)))
+   ((lean-iv-xwidget-p)
     (save-window-excursion
       (xwidget-webkit-browse-url url t)
-      (setq xbuf (window-buffer (selected-window))))
-    (when (buffer-live-p xbuf)
-      (with-current-buffer xbuf
-        (rename-buffer name t)))
-    xbuf))
+      (let ((buffer (window-buffer (selected-window))))
+        (with-current-buffer buffer (rename-buffer name t))
+        buffer)))
+   (t (user-error "Lean Infoview needs EGFX WebView or xwidget-webkit"))))
 
 (defun lean-iv-open-infoview (source port)
-  "Display the infoview xwidget for SOURCE buffer at PORT in a side window."
-  (let* ((root  (with-current-buffer source
-                  (lean--iv-project-root)))
-         (url   (format "http://127.0.0.1:%d/?%s" port (lean--iv-theme-query)))
-         (name  (format "*Lean Infoview<%s>*"
-                        (file-name-nondirectory
-                         (directory-file-name root))))
-         (existing (or (when-let* ((buf (get-buffer name))
-                                   ((lean--iv-xwidget-of buf)))
-                         buf)
-                       (lean--iv-project-xwidget-buf root)))
-         (xbuf  (or existing
-                    (lean--iv-make-xwidget-buf url name))))
-    (with-current-buffer source
-      (setq lean--iv--xwidget-buf xbuf))
-    (puthash root xbuf lean--iv--xwidget-buffers)
-    (puthash root port lean--iv--xwidget-ports)
-    (when-let* ((xw (lean--iv-xwidget-of xbuf)))
-      (ignore-errors
-        (if existing
-            (xwidget-webkit-goto-uri xw url)
-          (xwidget-webkit-execute-script xw (lean--iv-theme-script)))))
-    (display-buffer-in-side-window
-     xbuf
-     `((side . right)
-       (slot . 1)
-       (window-width . ,(if (boundp 'lean-info-window-width)
-                            lean-info-window-width
-                          84))
-       (dedicated . t)
-       (window-parameters . ((no-other-window . t)))))))
-
-;; ── Cursor sync ───────────────────────────────────────────────────────────────
-
-(defun lean--iv-live-xw ()
-  "Return the live xwidget for the current source buffer's infoview, or nil."
-  (when-let* ((buf (or (and (boundp 'lean--iv--xwidget-buf)
-                            lean--iv--xwidget-buf)
-                       (lean--iv-project-xwidget-buf)))
-              ((buffer-live-p buf))
-              ((get-buffer-window buf t)))
-    (lean--iv-xwidget-of buf)))
+  "Display the infoview for SOURCE at PORT in its side window."
+  (let* ((root (with-current-buffer source (lean--iv-project-root)))
+         (url (format "http://127.0.0.1:%d/?%s" port (lean--iv-theme-query)))
+         (name (format "*Lean Infoview<%s>*"
+                       (file-name-nondirectory (directory-file-name root))))
+         (existing (lean--iv-project-webview-buffer root))
+         (buffer (or existing (lean--iv-create-buffer url name)))
+         (view (lean--iv-view-of buffer)))
+    (when existing
+      (cond ((and (fboundp 'xwidgetp) (xwidgetp view)) (xwidget-webkit-goto-uri view url))
+            ((and (equal port (gethash root lean--iv--webview-ports))
+                  (string-prefix-p (format "http://127.0.0.1:%d/" port)
+                                   (or (ewv-view-url view) "")))
+             (lean--iv-eval view port (lean--iv-theme-script)))
+            (t (ewv-navigate view url))))
+    (with-current-buffer source (setq lean--iv--webview-buf buffer))
+    (puthash root buffer lean--iv--webview-buffers)
+    (puthash root port lean--iv--webview-ports)
+    (or (get-buffer-window buffer 'visible) (lean--iv-show-buffer buffer))))
 
 (defun lean--iv-active-p ()
-  "Return non-nil when the current buffer has a visible infoview xwidget."
-  (let ((buf (or (and (boundp 'lean--iv--xwidget-buf)
-                      lean--iv--xwidget-buf)
-                 (lean--iv-project-xwidget-buf))))
+  "Return non-nil when the current buffer has a visible infoview WebView."
+  (let ((buf (or (and (boundp 'lean--iv--webview-buf)
+                      lean--iv--webview-buf)
+                 (lean--iv-project-webview-buffer))))
     (and (buffer-live-p buf)
          (get-buffer-window buf t))))
 
@@ -420,8 +414,7 @@ records which one a page is actually showing.")
                    (lean--iv-send-cursor root uri line character)))))))))
 
 (defun lean-iv-sync-cursor-h ()
-  "Push cursor position to the infoview xwidget (post-command hook).
-Uses a fast xwidget-webkit-execute-script path and an HTTP debounce fallback."
+  "Push cursor position to the visible infoview, with a debounced HTTP fallback."
   (when (and (derived-mode-p 'lean-mode)
              (buffer-file-name)
              ;; Runs on every command: with no infoview there is no one to tell.
@@ -433,20 +426,17 @@ Uses a fast xwidget-webkit-execute-script path and an HTTP debounce fallback."
           (setq lean--iv--last-cursor sig)
           (lean--iv-log "cursor sync: uri=%s line=%d char=%d"
                         uri (car lc) (cdr lc))
-          ;; Fast path: direct JS injection into the xwidget
-          (when-let* ((xw (lean--iv-live-xw)))
+          (let* ((root (lean--iv-project-root))
+                 (buffer (or (and (buffer-live-p lean--iv--webview-buf) lean--iv--webview-buf)
+                             (lean--iv-project-webview-buffer root)))
+                 (view (lean--iv-view-of buffer)))
             (condition-case err
-                (xwidget-webkit-execute-script
-                 xw
-                 (format "window.updateCursor && window.updateCursor(%s,%d,%d);"
-                         (json-encode uri) (car lc) (cdr lc)))
-              (error
-               (lean--iv-log "cursor sync script error: %S" err))))
-          ;; Gateway fallback (debounced).
-          (when-let* ((root (lean--iv-project-root))
-                      ((lean--proxy-gateway-client root)))
-            (lean--iv-schedule-cursor-post
-             root uri (car lc) (cdr lc))))))))
+                (lean--iv-eval view (gethash root lean--iv--webview-ports)
+                               (format "window.updateCursor?.(%s,%d,%d);"
+                                       (json-encode uri) (car lc) (cdr lc)))
+              (error (lean--iv-log "cursor sync script error: %S" err)))
+            (when (and root (lean--proxy-gateway-client root))
+              (lean--iv-schedule-cursor-post root uri (car lc) (cdr lc)))))))))
 
 ;; ── Open infoview ─────────────────────────────────────────────────────────────
 
@@ -463,7 +453,7 @@ Uses a fast xwidget-webkit-execute-script path and an HTTP debounce fallback."
          (with-current-buffer source
            (setq lean--iv--last-cursor nil)
            (lean-iv-open-infoview source port)
-           (lean--iv-log "xwidget opened: buffer=%s port=%d"
+           (lean--iv-log "WebView opened: buffer=%s port=%d"
                          (buffer-name source) port)
            (message "Lean infoview ready (port %d)" port)
            (ignore-errors (lean-iv-sync-cursor-h))
@@ -483,12 +473,12 @@ Uses a fast xwidget-webkit-execute-script path and an HTTP debounce fallback."
   "Re-point a visible infoview at this project's current proxy.
 
 The proxy dies with its `lake serve\=', so `lsp-restart\=' brings up a new pair on
-a new port.  Without this the xwidget keeps showing the previous port, which
+a new port.  Without this the WebView keeps showing the previous port, which
 nothing answers on any more."
   (when (and (derived-mode-p 'lean-mode)
              (lean--iv-active-p))
     (let* ((root   (lean--iv-project-root))
-           (loaded (gethash root lean--iv--xwidget-ports))
+           (loaded (gethash root lean--iv--webview-ports))
            (port   (lean--iv-proxy-port root)))
       ;; Another buffer joining the same live proxy must not reload the page.
       (unless (and port (equal port loaded))
@@ -504,7 +494,7 @@ nothing answers on any more."
     (ignore-errors (lsp-workspace-restart workspace))))
 
 (defun lean-iv-toggle ()
-  "Open or close the Lean xwidget infoview for the current buffer."
+  "Open or close the Lean WebView infoview for the current buffer."
   (interactive)
   ;; This command may need direnv, LSP and Lean initialization.  Make the
   ;; key binding observably responsive before any of those asynchronous
@@ -515,15 +505,15 @@ nothing answers on any more."
     (user-error "Must be called from a Lean source buffer"))
   (unless (lean-iv-node-p)
     (user-error "lean4-infoview-bridge/dist/ not built — run `npm run build` there"))
-  (unless (lean-iv-xwidget-p)
+  (unless (or (lean-iv-webview-p) (lean-iv-xwidget-p))
     (user-error
-     "Lean infoview needs a graphical frame with xwidget-webkit support"))
+     "Lean infoview needs a graphical frame with EGFX WebView support"))
   (unless (lean--proxy-available-p)
     (user-error "Lean infoview proxy not available (check lean-infoview-proxy-enabled)"))
   (let* ((root (lean--iv-project-root))
          (proxy-port (lean--iv-proxy-port root))
-         (xbuf (and (boundp 'lean--iv--xwidget-buf)
-                    lean--iv--xwidget-buf))
+         (xbuf (and (boundp 'lean--iv--webview-buf)
+                    lean--iv--webview-buf))
          (visible (and (buffer-live-p xbuf)
                        (get-buffer-window xbuf))))
     (cond
@@ -533,16 +523,16 @@ nothing answers on any more."
      (message "Lean infoview hidden"))
      (t
       ;; A second key press replaces the old wait instead of leaving another
-      ;; timer which may later create a duplicate xwidget.
+      ;; timer which may later create a duplicate WebView.
       (lean--iv-cancel-port-wait)
-      ;; A visible page with no live owner is a failed/stale xwidget.  Do not
+      ;; A visible page with no live owner is a failed/stale WebView.  Do not
       ;; preserve it and make the next toggle merely reveal the same white page.
       (when visible
         (delete-windows-on xbuf)
         (kill-buffer xbuf)
-        (setq lean--iv--xwidget-buf nil)
-        (remhash root lean--iv--xwidget-buffers)
-        (remhash root lean--iv--xwidget-ports))
+        (setq lean--iv--webview-buf nil)
+        (remhash root lean--iv--webview-buffers)
+        (remhash root lean--iv--webview-ports))
       (if (and (bound-and-true-p lsp-managed-mode)
                (or (not (lean--proxy-gateway-binding root))
                    (not proxy-port)))
@@ -559,20 +549,20 @@ nothing answers on any more."
 (defun lean-iv-restart ()
   "Restart the Lean infoview for the current buffer's project.
 Restarts the language server (and with it the proxy and lake serve), then reopens
-the infoview xwidget page."
+the infoview WebView page."
   (interactive)
   (unless (derived-mode-p 'lean-mode)
     (user-error "Must be called from a Lean source buffer"))
   (let* ((root (lean--iv-project-root))
-         (xbuf (lean--iv-project-xwidget-buf root)))
+         (xbuf (lean--iv-project-webview-buffer root)))
     (lean--iv-cancel-port-wait)
     (lean--iv-log "restart requested: root=%s" root)
     (when (buffer-live-p xbuf)
       (delete-windows-on xbuf)
       (kill-buffer xbuf))
-    (setq lean--iv--xwidget-buf nil)
-    (remhash root lean--iv--xwidget-buffers)
-    (remhash root lean--iv--xwidget-ports)
+    (setq lean--iv--webview-buf nil)
+    (remhash root lean--iv--webview-buffers)
+    (remhash root lean--iv--webview-ports)
     (lean--proxy-forget-gateway-binding root)
     (setq lean--iv--last-cursor nil)
     (lean--iv-reconnect-server)
@@ -585,11 +575,11 @@ the infoview xwidget page."
   (lean--iv-cancel-cursor-timer)
   (lean--iv-cancel-port-wait)
   (when (derived-mode-p 'lean-mode)
-    (when-let* ((xbuf (and (boundp 'lean--iv--xwidget-buf)
-                           lean--iv--xwidget-buf))
+    (when-let* ((xbuf (and (boundp 'lean--iv--webview-buf)
+                           lean--iv--webview-buf))
                 ((buffer-live-p xbuf)))
       (let ((root (lean--iv-project-root)))
-        (setq lean--iv--xwidget-buf nil)
+        (setq lean--iv--webview-buf nil)
         (unless (seq-find (lambda (b)
                             (and (not (eq b (current-buffer)))
                                  (buffer-live-p b)
@@ -597,9 +587,9 @@ the infoview xwidget page."
                                    (and (derived-mode-p 'lean-mode)
                                         (equal (lean--iv-project-root) root)))))
                           (buffer-list))
-          (when (eq (gethash root lean--iv--xwidget-buffers) xbuf)
-            (remhash root lean--iv--xwidget-buffers)
-            (remhash root lean--iv--xwidget-ports))
+          (when (eq (gethash root lean--iv--webview-buffers) xbuf)
+            (remhash root lean--iv--webview-buffers)
+            (remhash root lean--iv--webview-ports))
           (kill-buffer xbuf))))))
 
 (provide 'lang/lean/infoview)

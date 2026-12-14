@@ -140,6 +140,10 @@
   (add-to-list 'load-path (file-name-as-directory (expand-file-name "core/aaron-ui" dir)))
   (add-to-list 'load-path (file-name-as-directory vendored-dir)))
 
+(let ((runtime (locate-user-emacs-file "site-lisp/webview-canvas/lisp")))
+  (when (file-directory-p runtime)
+    (add-to-list 'load-path runtime)))
+
 (defun aaron-migrate-legacy-noema-state ()
   "Move state from `var/aaronnote/', Noema's former name, into `var/noema/'.
 Entries already present under `var/noema/' are left in place.  Nothing

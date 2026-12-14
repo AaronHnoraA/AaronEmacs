@@ -21,6 +21,14 @@
 (declare-function +noema--server-url "noema/bridge/config" (&optional path))
 (declare-function +browser-egfx-ensure "app/browser/egfx" ())
 (declare-function +browser-egfx-open "app/browser/egfx" (url &optional private))
+(declare-function webview-canvas-available-p "webview-canvas" (&optional frame))
+(declare-function ewv-open "ewv" (&rest options))
+(declare-function ewv-buffer "ewv" (view))
+(declare-function ewv-current "ewv" ())
+(declare-function ewv-view-url "ewv" (view))
+(declare-function ewv-focus "ewv" (view target))
+(declare-function ewv-navigate "ewv" (view url))
+(declare-function ewv-eval-js "ewv" (view script &optional callback))
 (declare-function egfx-browser-eval-js "egfx-browser" (script &optional callback))
 (declare-function egfx-browser-focus-web "egfx-browser" ())
 (declare-function egfx-browser-goto "egfx-browser" (url))
@@ -39,8 +47,14 @@ not be answered for whatever buffer happens to be current, such as the
 Wiki surface that asked to open a note."
   (and (buffer-live-p buffer)
        (with-current-buffer buffer
-         (and (eq major-mode 'egfx-browser-mode)
+         (and (memq major-mode '(ewv-mode egfx-browser-mode))
               (or +noema--client-id +noema-buffer-file-name)))))
+
+(defun +noema-portal--url ()
+  "Return the URL of the current Noema WebView."
+  (if (eq major-mode 'ewv-mode)
+      (when-let* ((view (ewv-current))) (ewv-view-url view))
+    (bound-and-true-p egfx-browser--url)))
 
 (defun +noema-portal--session-buffer (client)
   "Return the live Portal page for CLIENT."
@@ -51,8 +65,10 @@ Wiki surface that asked to open a note."
   "Load URL into the native Noema WebView in BUFFER."
   (with-current-buffer buffer
     (+noema-portal--check-egfx-url url)
-    (unless (equal egfx-browser--url url)
-      (egfx-browser-goto url)))
+    (unless (equal (+noema-portal--url) url)
+      (if (eq major-mode 'ewv-mode)
+          (ewv-navigate (ewv-current) url)
+        (egfx-browser-goto url))))
   buffer)
 
 (defun +noema-portal--egfx-host-url-p (url)
@@ -87,11 +103,19 @@ Wiki surface that asked to open a note."
 (defun +noema-portal--open-view (url name)
   "Create the native WebView for URL in a buffer named NAME."
   (+noema-portal--check-egfx-url url)
-  (require 'app/browser/egfx)
-  (+browser-egfx-ensure)
-  (let ((buffer (+browser-egfx-open url t)))
-    (with-current-buffer buffer (rename-buffer name t))
-    buffer))
+  (if (and (require 'ewv nil t) (webview-canvas-available-p))
+      (ewv-buffer
+       (ewv-open :url url :name name :storage 'ephemeral
+                 :display-function (lambda (buffer) (switch-to-buffer buffer) (selected-window))
+                 :on-event (lambda (view event _value)
+                             (when (and (eq event 'ready)
+                                        (eq (window-buffer (selected-window)) (ewv-buffer view)))
+                               (+noema-portal-focus (ewv-buffer view))))))
+    (require 'app/browser/egfx)
+    (+browser-egfx-ensure)
+    (let ((buffer (+browser-egfx-open url t)))
+      (with-current-buffer buffer (rename-buffer name t))
+      buffer)))
 
 (defun +noema-portal--new (url id file)
   "Open URL for Noema CLIENT ID and FILE in the selected pane."
@@ -143,7 +167,7 @@ Wiki surface that asked to open a note."
           (when (or (not file)
                     (not (+noema-portal--egfx-host-url-p
                           (with-current-buffer existing
-                            (bound-and-true-p egfx-browser--url)))))
+                            (+noema-portal--url)))))
             (+noema-portal--load existing url))
           (+noema--track-app-buffer existing file id)
           existing)
@@ -160,7 +184,9 @@ Wiki surface that asked to open a note."
         (when window
           (select-window window)
           (with-current-buffer buffer
-            (egfx-browser-focus-web)
+            (if (eq major-mode 'ewv-mode)
+                (ewv-focus (ewv-current) 'web)
+              (egfx-browser-focus-web))
             (+noema/command "focus")))))))
 
 (declare-function noema--xwidget-recovery-detail "noema-xwidget-keys" (event))
@@ -245,7 +271,7 @@ map does."
   "Send MESSAGE to the Noema page in native WebView BUFFER."
   (when (+noema-portal-buffer-p buffer)
     (with-current-buffer buffer
-      (+noema-portal--check-egfx-url egfx-browser--url)
+      (+noema-portal--check-egfx-url (+noema-portal--url))
       (when-let* ((script
                    (pcase (plist-get message :type)
                      ("core-ready" "void window.noemaApi?.connection?.reconnect('focus');")
@@ -254,10 +280,12 @@ map does."
                               (json-serialize (plist-get message :payload)
                                               :null-object nil :false-object :json-false))))))
         ;; WebKit can commit a navigation after the Lisp-side URL check.
-        (egfx-browser-eval-js
-         (format "(() => { if (location.origin !== %s) return; %s })()"
-                 (json-serialize (string-remove-suffix "/" (+noema--server-url "/")))
-                 script))))))
+        (let ((guarded (format "(() => { if (location.origin !== %s) return; %s })()"
+                               (json-serialize (string-remove-suffix "/" (+noema--server-url "/")))
+                               script)))
+          (if (eq major-mode 'ewv-mode)
+              (ewv-eval-js (ewv-current) guarded)
+            (egfx-browser-eval-js guarded)))))))
 
 (provide 'noema/bridge/portal)
 ;;; noema/bridge/portal.el ends here

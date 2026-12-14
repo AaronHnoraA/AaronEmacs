@@ -1,4 +1,6 @@
-# Agent Shell Flutter 聊天
+# Agent Shell Flutter 原型记录
+
+本文保留旧渲染器的设计和性能基线。现行入口见 [Agent Shell WebView](../agent-shell-webview.md)。
 
 Agent Shell 的图形入口默认打开 Flutter 会话。TTY 和 Flutter Canvas 不可用时显示原生文本会话。
 
@@ -65,7 +67,7 @@ Aaron 键位的 `Tab` 保留缩进或补全。Codex 键位只有在可以区分�
 
 首次挂载读取原生对话的近期片段。活跃正文按稳定单元 ID 发送追加的字符和基础修订号，慢视图只补发它落后的行。Flutter 保留历史单元的 Widget 和滚动锚点，流式更新单独刷新正文。移出近期列表的记录批量写入临时历史，由视图按页读取。原生输入窗口处理运行中的动画，因此静默等待期间无需刷新 Flutter 帧。宿主支持共享像素缓冲的对照测试，在 ACK 之前保留已经发布的像素。当前默认保留原有文件传输。
 
-沿用现有 Markdown、Remote 文件和媒体入口验证代码围栏、表格、公式、链接、附件、复制和选择。Markdown 块外壳可以随 Flutter 替换，原文、文件路径和 diff 仍取自归属会话。工具操作和审批用请求 ID 在 Emacs 侧核验当前状态，两个窗格不能对同一请求重复作答。架构参照 [Codex 增量流](https://github.com/openai/codex/blob/main/codex-rs/tui/src/streaming/mod.rs) 和 [Flutter Canvas 协议](../../../site-lisp/emacs-flutter/docs/protocol.md)。
+沿用现有 Markdown、Remote 文件和媒体入口验证代码围栏、表格、公式、链接、附件、复制和选择。Markdown 块外壳可以随 Flutter 替换，原文、文件路径和 diff 仍取自归属会话。工具操作和审批用请求 ID 在 Emacs 侧核验当前状态，两个窗格不能对同一请求重复作答。架构参照 [Codex 增量流](https://github.com/openai/codex/blob/main/codex-rs/tui/src/streaming/mod.rs) 和 [Flutter-Canvas 协议](../../../site-lisp/webview-canvas/docs/protocol.md)。
 
 ## 切换与验收
 

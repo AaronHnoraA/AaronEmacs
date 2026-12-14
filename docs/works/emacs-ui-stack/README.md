@@ -14,9 +14,12 @@ Elisp 持有会话状态与命令权限。Web 前端通过应用定义的消息�
 | --- | --- |
 | `+portal-create`、`portal-terminal`、弹窗、项目终端、Raycast | 主仓的 Portal-Ghostty 负责原生视图、输入和 PTY。终端定制直接维护在源码里。 |
 | URL、搜索、`aaron/open-portal-url`、`portal-open-url`、书签 | EGFX WebKit 按需加载。旧 URL 命令和书签记录仍可打开，普通网站使用 EGFX 的浏览器配置目录。 |
-| Noema 与 Jupyter | EGFX WebKit 使用临时数据存储，沿用页面 client、顶栏、键位及 Elisp 通道。 |
+| Noema 与 Jupyter | 通过 WebView Canvas 的应用宿主使用临时数据存储，沿用页面 client、顶栏、键位及 Elisp 通道。 |
+| Lean Infoview | 通过同一个应用宿主显示在侧窗，继续使用现有 LSP proxy 与 HTTP/SSE。 |
 | `portal-render-html` | EGFX WebKit 打开并复用同一文件或 URL 的预览。 |
 | 原 Portal 自带的 Markdown 预览、Excalidraw、Hello / About 和系统启动器 | 随旧包退出配置。已有用户文件保留。 |
+
+外部 Brave 路由与连接器暂缓，现有 URL 和搜索入口保持原有配置。
 
 网页获得键盘时直接接收 `Esc`。`Cmd-.` 把键盘交还 Emacs，
 `Cmd` 加方向键由 Emacs 处理。普通 EGFX 网页的 Command 键沿用 Portal 的历史、

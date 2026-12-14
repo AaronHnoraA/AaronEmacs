@@ -106,7 +106,7 @@ Beside a document, `H-t` (`agent-panel`) is the collaboration panel: comments
 as tasks, the Project's Pi and the topology (agent-management C75); a send that
 names a place of a document becomes a task there (C76), and open comments are
 Agenda tasks (C77).
-The daily front door is `agent-manager` (`H-A`, `SPC a a`), a Flutter
+The daily front door is `agent-manager` (`H-A`, `SPC a a`), a native Emacs
 float over the shared registry; closing its view must never end execution.
 Sessions and Inbox preview the real chat; Usage uses the same selection for
 reported metrics without a chat preview. Agent page presentation belongs in
@@ -561,15 +561,9 @@ document the workflow in `docs/`.
 
 Yi's application layers and implementation order are in
 `docs/architecture.md` under “Yi 的应用架构”.
-Use Flutter/Dart for complex GUI surfaces and `aaron-ui-flutter-open` for their
-host. Use Aaron palette values and the shared `aaron-ui-float-show` child-frame
-host. Keep native Customize, Transient, and reports that use `aaron-ui-board`.
-Use real buffers for editing. Use Emacs Native Canvas for external pixels and
-Portal.el for existing Web and native views. Keep state, commands and async I/O
-in the owning module. Publish bounded updates while views are visible.
-See `docs/design/elegant-ui.md` and `templates/emacs-ui/`.
-Verify the active renderer, macOS Retina, multiple windows, CJK input, and
-long sessions before replacing an existing interface.
+Agent Shell mounts its HTML transcript through `webview-canvas-open` in EGFX.
+Keep the editor, session model, commands, and async I/O in their owner modules.
+Use Portal.el for existing Web and native views.
 
 ## Performance Diagnostics
 

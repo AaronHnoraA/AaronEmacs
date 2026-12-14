@@ -3,7 +3,6 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'tools/agent/manager)
-(require 'tools/agent/manager-flutter)
 (require 'term/portal/popup)
 
 (defun agent-manager-tests--dispose (buffer)
@@ -80,7 +79,7 @@
          (model (list :sessions (mapcar #'+agent-session-snapshot agents)
                       :selected (nth 82 agents) :scope 'all :query "" :total 90 :attention 0)))
     (unwind-protect
-        (let ((snapshot (+agent-manager-flutter--snapshot model)))
+        (let ((snapshot (+agent-manager--snapshot model)))
           (should (= 90 (plist-get snapshot :total)))
           (should (= 80 (plist-get snapshot :pageStart)))
           (should (seq-find (lambda (row) (eql (plist-get row :id) (plist-get snapshot :selected)))
@@ -88,9 +87,9 @@
       (mapc #'agent-manager-tests--dispose agents))))
 
 (ert-deftest agent-manager-c11-empty-view-keeps-the-new-session-action ()
-  (let ((snapshot (+agent-manager-flutter--snapshot '(:scope all :query "" :total 0 :attention 0))))
+  (let ((snapshot (+agent-manager--snapshot '(:scope all :query "" :total 0 :attention 0))))
     (should (equal (plist-get snapshot :rows) []))
-    (should (eq (cdr (assoc "new" +agent-manager-flutter--actions)) '+agent-manager-new))))
+    (should (eq (lookup-key +agent-manager-mode-map (kbd "n")) '+agent-manager-new))))
 
 (ert-deftest agent-manager-c12-hiding-and-killing-ui-never-ends-execution ()
   (let ((agent (agent-manager-tests--session "keep-running"))

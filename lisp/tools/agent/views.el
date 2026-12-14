@@ -50,8 +50,8 @@
                      (eq (+agent-view-session (window-buffer window)) buffer))
                    (window-list frame 'nomini))))
 
-(autoload '+agent-flutter-chat-open "tools/agent/chat-flutter" nil t)
-(declare-function +agent-flutter-chat-focus-input "tools/agent/chat-flutter" ())
+(autoload '+agent-webview-chat-open "tools/agent/chat-webview" nil t)
+(declare-function +agent-webview-chat-focus-input "tools/agent/chat-webview" ())
 
 (defun +agent-view--native-chat (buffer window)
   "Display BUFFER directly in WINDOW as the native chat fallback."
@@ -74,9 +74,9 @@
   (let ((previous (window-buffer window)))
     (if (and (display-graphic-p (window-frame window))
              (condition-case err
-                 (+agent-flutter-chat-open buffer window)
+                 (+agent-webview-chat-open buffer window)
                (error
-                (message "Flutter chat unavailable: %s" (error-message-string err))
+                (message "Agent Shell WebView unavailable: %s" (error-message-string err))
                 nil)))
         (set-window-parameter window '+agent-view-native-chat nil)
       (+agent-view--native-chat buffer window))
@@ -90,8 +90,8 @@
 
 (defun +agent-view-focus-input ()
   "Focus the current chat's input using its active renderer."
-  (cond ((and (fboundp '+agent-flutter-chat-focus-input)
-              (+agent-flutter-chat-focus-input)))
+  (cond ((and (fboundp '+agent-webview-chat-focus-input)
+              (+agent-webview-chat-focus-input)))
         ((+agent-acp-agent-buffer-p (window-buffer))
          (with-current-buffer (window-buffer) (goto-char (point-max))))))
 
@@ -400,7 +400,7 @@ User-created agent splits and windows in other frames are left alone."
           (when (and (buffer-live-p presentation)
                      (buffer-local-value '+agent-view-session-buffer presentation)
                      (not (with-current-buffer presentation
-                            (derived-mode-p '+agent-flutter-chat-draft-mode)))
+                            (derived-mode-p '+agent-webview-chat-draft-mode)))
                      (not (get-buffer-window presentation t)))
             (kill-buffer presentation)))))))
 

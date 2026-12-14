@@ -202,6 +202,14 @@
         ],
         "preamble": "需要时用现有 Emacs 命令和语义 API，够用就不读 Skill。Emacs 管理窗口、Agent 进程、Session、权限和用户交互。Markdown 语法与原位审阅见 noema-md，项目协作见 noema-project。"
       },
+      "noema-webview": {
+        "title": "Emacs WebView 交互与协议",
+        "description": "在 Noema Agent 中操作已授权的 Emacs Web 应用，或开发 Elisp 和 JavaScript 的命名桥接能力",
+        "members": [
+          "noema-webview-interaction",
+          "noema-webview-protocol"
+        ]
+      },
       "emacs-noema-dev": {
         "agent_catalog": true,
         "title": "Developing Emacs and Noema",

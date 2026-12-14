@@ -69,7 +69,7 @@ this hook when a full snapshot is unnecessary for the privacy decision.")
 (declare-function remote-resolve-emacs-file-name "remote-fs" (file-name &optional directory))
 (declare-function remote-prefetch-ancestor-markers "remote-fs" (directory))
 (declare-function agent-shell-insert "agent-shell" (&rest args))
-(declare-function +agent-flutter-chat-focus-input "tools/agent/chat-flutter" ())
+(declare-function +agent-webview-chat-focus-input "tools/agent/chat-webview" ())
 (declare-function shell-maker-finish-output "shell-maker" (&rest args))
 (declare-function evil-define-minor-mode-key "evil-core" (state mode key def &rest bindings))
 (declare-function evil-insert-state "evil-states" (&optional arg))
@@ -3191,8 +3191,8 @@ acp.el starts it at the first request, so every session event checks."
     (unless (memq attention '(permission input))
       (user-error "This session has no pending approval or question"))
     (+agent-acp-show-buffer buffer)
-    (cond ((and (fboundp '+agent-flutter-chat-focus-input)
-                (+agent-flutter-chat-focus-input)))
+    (cond ((and (fboundp '+agent-webview-chat-focus-input)
+                (+agent-webview-chat-focus-input)))
           ((eq (window-buffer) buffer)
            (if (eq attention 'input)
                (agent-shell-elicitation-jump-to-latest-form)
@@ -3297,9 +3297,9 @@ workspace is meant to replace."
       (+agent-acp-show-buffer backend))
     (pcase action
       ((or 'latest 'toggle-reading 'page 'item)
-       (if-let* ((view (window-parameter (selected-window) '+agent-flutter-chat-view))
-                 (host (+agent-flutter-chat-view-host view)))
-           (emacs-flutter-request host "chat/scroll"
+       (if-let* ((view (window-parameter (selected-window) '+agent-webview-chat-view))
+                 (host (+agent-webview-chat-view-host view)))
+           (webview-canvas-request host "chat/scroll"
                                   (pcase action
                                     ('page (list :page (car arguments)))
                                     ('item (list :item (car arguments))))
@@ -3329,10 +3329,10 @@ workspace is meant to replace."
          (+agent-acp-focus-input backend)))
       ((or 'prompt-history 'search-prompts)
        (+agent-acp-focus-input backend)
-       (if (derived-mode-p '+agent-flutter-chat-draft-mode)
+       (if (derived-mode-p '+agent-webview-chat-draft-mode)
            (if (eq action 'search-prompts)
-               (+agent-flutter-chat-search-prompts)
-             (+agent-flutter-chat--recall (car arguments)))
+               (+agent-webview-chat-search-prompts)
+             (+agent-webview-chat--recall (car arguments)))
          (if (eq action 'search-prompts)
              (let ((prompt (completing-read "Prompt history: "
                                             (ring-elements comint-input-ring) nil t)))
@@ -3342,8 +3342,8 @@ workspace is meant to replace."
            (comint-previous-input (car arguments)))))
       ('send
        (+agent-acp-focus-input backend)
-       (if (derived-mode-p '+agent-flutter-chat-draft-mode)
-           (+agent-flutter-chat-submit (car arguments))
+       (if (derived-mode-p '+agent-webview-chat-draft-mode)
+           (+agent-webview-chat-submit (car arguments))
          (with-current-buffer backend
            (goto-char (point-max))
            (if (car arguments) (agent-shell-submit-override) (agent-shell-submit))))
@@ -3385,8 +3385,8 @@ workspace is meant to replace."
                            agent-shell-viewport-view-last agent-shell-viewport-compose-peek-last
                            agent-shell-viewport-refresh agent-shell-prompt-compose agent-shell-other-buffer)))
   (when-let* ((modes (get command 'command-modes)))
-    (put command 'command-modes (cl-adjoin 'emacs-flutter-mode
-                                          (cl-adjoin '+agent-flutter-chat-draft-mode modes)))))
+    (put command 'command-modes (cl-adjoin '+agent-webview-chat-transcript-mode
+                                          (cl-adjoin '+agent-webview-chat-draft-mode modes)))))
 (setq agent-shell-viewport-display-function #'+agent-acp--viewport-show
       agent-shell-viewport-command-function #'+agent-acp--viewport-action)
 (advice-add 'agent-shell-prompt-compose :override #'+agent-acp--viewport-compose)

@@ -658,7 +658,7 @@ Local files are projected to native host paths.  Remote files retain their
   "Ask an existing Jupyter output BUFFER to open PAYLOAD as a tab."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
-      (if (eq major-mode 'egfx-browser-mode)
+      (if (memq major-mode '(ewv-mode egfx-browser-mode))
           (+noema-portal-send buffer
                                 (list :type "jupyter-open" :payload payload))
         (when (and (fboundp 'xwidget-webkit-current-session)
@@ -1775,6 +1775,17 @@ This is a memory-only check; it never opens an inactive project or reads disk."
  (lambda (params _client)
    (remote-require-on-client 'tools/agent/api)
    (+agent/api params)))
+(autoload '+noema-webview-grant "noema/bridge/webview" nil t)
+(autoload '+noema-webview-revoke "noema/bridge/webview" nil t)
+(declare-function +noema--webview-api "noema/bridge/webview" (body client))
+(remote-gateway-register-method
+ "noema.webview"
+ (lambda (params client)
+   (if (condition-case nil
+           (require 'noema/bridge/webview nil t)
+         (file-missing nil))
+       (+noema--webview-api params client)
+     '(:ok :json-false :code "runtime_unavailable" :message "Emacs WebView runtime unavailable"))))
 ;; agent:file:edit (C74): a text file as Emacs holds it, changed in place.
 (remote-gateway-register-method
  "noema.file"
@@ -2373,7 +2384,7 @@ When BUFFER is nil, inspect the current buffer."
   (dolist (buffer (buffer-list))
     (when (buffer-live-p buffer)
       (with-current-buffer buffer
-        (when (and (memq major-mode '(xwidget-webkit-mode egfx-browser-mode))
+        (when (and (memq major-mode '(xwidget-webkit-mode ewv-mode egfx-browser-mode))
                    (or +noema-buffer-file-name +noema--client-id))
           (let ((name
                  (if (+noema--split-client-p +noema--client-id)
@@ -2440,7 +2451,7 @@ When BUFFER is nil, inspect the current buffer."
            (lambda (buf)
              (and (buffer-live-p buf)
                   (with-current-buffer buf
-                    (and (memq major-mode '(xwidget-webkit-mode egfx-browser-mode))
+                    (and (memq major-mode '(xwidget-webkit-mode ewv-mode egfx-browser-mode))
                          (stringp +noema--client-id)
                          (string-equal +noema--client-id client)))))
            (buffer-list))))))
@@ -2492,7 +2503,7 @@ When RENAME is non-nil, rename xwidget buffers to a note-specific name."
             (+direnv-schedule-current-buffer)))
         (add-hook 'kill-buffer-hook #'+noema--cleanup-buffer nil t)
         (when (and rename
-                   (memq major-mode '(xwidget-webkit-mode egfx-browser-mode))
+                   (memq major-mode '(xwidget-webkit-mode ewv-mode egfx-browser-mode))
                    (not (equal (buffer-name)
                                +noema--xwidget-forced-name)))
           (rename-buffer +noema--xwidget-forced-name t)
@@ -2507,7 +2518,7 @@ When RENAME is non-nil, rename xwidget buffers to a note-specific name."
       (when (and (eq major-mode 'xwidget-webkit-mode)
                  (fboundp '+noema--setup-native-chrome))
         (+noema--setup-native-chrome))
-      (when (eq major-mode 'egfx-browser-mode)
+      (when (memq major-mode '(ewv-mode egfx-browser-mode))
         (+noema--setup-portal-chrome))
       (when changed
         (+noema--refresh-visible-ibuffers)
@@ -3131,7 +3142,7 @@ waits for a response in the invoking Emacs command."
 (defun +noema--standalone-slide-file ()
   "Return the Markdown file shown by the current standalone Slide view."
   (when-let* ((url (pcase major-mode
-                    ('egfx-browser-mode (bound-and-true-p egfx-browser--url))
+                    ((or 'ewv-mode 'egfx-browser-mode) (+noema-portal--url))
                     ('xwidget-webkit-mode
                      (when (fboundp '+xwidget-current-url) (+xwidget-current-url)))))
               (path (url-filename (url-generic-parse-url url))))
@@ -3632,7 +3643,7 @@ and every renderer uses the same `runHostCommand' pause implementation."
        (with-current-buffer buffer
          (when (or +noema-buffer-file-name
                    +noema--client-id
-                   (and (memq major-mode '(xwidget-webkit-mode egfx-browser-mode))
+                   (and (memq major-mode '(xwidget-webkit-mode ewv-mode egfx-browser-mode))
                         (string-prefix-p "*Noema" (buffer-name buffer))))
            (kill-buffer buffer)))))
    (buffer-list))
@@ -4064,6 +4075,7 @@ RELOAD and WINDOW-MENU select the backend commands. AREA defaults to the header 
 
 (defun +noema--setup-portal-chrome ()
   "Install Noema controls and input bindings in the current WebKit pane."
+  (setq-local +buffer-single-instance t)
   (+noema--setup-tab-controls #'+noema/refresh #'+noema/portal-menu)
   (+noema-portal-keys-mode 1)
   (force-mode-line-update t))

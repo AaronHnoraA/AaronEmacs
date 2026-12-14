@@ -9,13 +9,9 @@
 ;;; Code:
 
 (require 'seq)
-(require 'aaron-ui-flutter)
+(require 'aaron-ui)
 (require 'tools/agent/sessions)
 
-(declare-function emacs-flutter-deferred "emacs-flutter" (run))
-(declare-function emacs-flutter-request "emacs-flutter" (session method params callback &optional timeout))
-(declare-function emacs-flutter-session-buffer "emacs-flutter" (session))
-(declare-function emacs-flutter-session-ready "emacs-flutter" (session))
 (declare-function aaron-ui-float-show "aaron-ui-float" (buffer &rest options))
 (declare-function aaron-ui-float-available-p "aaron-ui-float" ())
 (declare-function aaron-ui-float-panel-for-buffer "aaron-ui-float" (buffer))
@@ -156,11 +152,8 @@ interrupting its work is a separate, explicit decision."
 
 (defvar-local +agent-queue--session nil "The agent buffer this panel shows.")
 (defvar-local +agent-queue--selected 0 "Index of the selected prompt.")
-(defvar-local +agent-queue--flutter nil)
-(defvar-local +agent-queue--flutter-failed nil)
 (defvar-local +agent-queue--revision 0)
 (defvar-local +agent-queue--last-queue nil)
-(defvar-local +agent-queue--last-view nil)
 (defvar-local +agent-queue--origin nil)
 (defconst +agent-queue--page-size 100)
 
@@ -216,20 +209,7 @@ interrupting its work is a separate, explicit decision."
   "Redraw the panel from the session's real queue."
   (interactive)
   (when (+agent-acp-agent-buffer-p +agent-queue--session)
-    (let ((snapshot (+agent-queue--snapshot)))
-      (if +agent-queue--flutter
-          (when (and (emacs-flutter-session-ready +agent-queue--flutter)
-                     (not (equal snapshot +agent-queue--last-view)))
-            (setq +agent-queue--last-view snapshot)
-            (let ((buffer (current-buffer)))
-              (emacs-flutter-request
-               +agent-queue--flutter "queue/update" snapshot
-               (lambda (_ error)
-                 (when (and error (buffer-live-p buffer))
-                   (with-current-buffer buffer
-                     (when (eq snapshot +agent-queue--last-view)
-                       (setq +agent-queue--last-view nil))))))))
-        (+agent-queue--render-text snapshot)))))
+    (+agent-queue--render-text (+agent-queue--snapshot))))
 
 (defun +agent-queue--changed-h (source)
   "Follow changes to the shown session while the panel is on screen."
@@ -421,40 +401,6 @@ interrupting its work is a separate, explicit decision."
     (dolist (window (get-buffer-window-list (current-buffer) nil 'visible))
       (set-window-point window selected-start))))
 
-(defun +agent-queue--flutter-state (flutter _params)
-  "Return the current queue in FLUTTER's buffer."
-  (with-current-buffer (emacs-flutter-session-buffer flutter)
-    (+agent-queue--snapshot)))
-
-(defconst +agent-queue--actions
-  '(("edit" . +agent-queue-edit-selected) ("remove" . +agent-queue-remove-selected)
-    ("up" . +agent-queue-move-up) ("down" . +agent-queue-move-down)
-    ("send" . +agent-queue-send-selected) ("hold" . +agent-queue-hold-all)
-    ("resume" . +agent-queue-resume-all) ("clear" . +agent-queue-clear-all)
-    ("next-page" . +agent-queue-next-page) ("previous-page" . +agent-queue-previous-page)))
-
-(defun +agent-queue--flutter-action (flutter params)
-  "Validate and run a queue action from FLUTTER."
-  (emacs-flutter-deferred
-   (lambda ()
-     (with-current-buffer (emacs-flutter-session-buffer flutter)
-       (let ((id (plist-get params :id))
-             (index (plist-get params :index)))
-         (if (equal id "close")
-             (+agent-queue-hide)
-           (unless (eql (plist-get (+agent-queue--snapshot) :revision) (plist-get params :revision))
-             (+agent-queue-refresh)
-             (user-error "The queue changed. Choose the prompt again"))
-           (when (member id '("select" "edit" "remove" "up" "down" "send"))
-             (+agent-queue--require-index (+agent-queue--session-live) index)
-             (setq +agent-queue--selected index))
-           (if (equal id "select")
-               (+agent-queue-refresh)
-             (if-let* ((command (assoc-default id +agent-queue--actions)))
-                 (funcall command)
-               (user-error "Unknown queue action"))))
-         nil)))))
-
 (defun +agent-queue--show (buffer)
   "Display queue BUFFER in a child frame or a normal window."
   (if (and (display-graphic-p) (require 'aaron-ui-float nil t) (aaron-ui-float-available-p))
@@ -473,86 +419,18 @@ interrupting its work is a separate, explicit decision."
   (with-current-buffer session
     (add-hook 'kill-buffer-hook #'+agent-queue--session-killed nil t)))
 
-(defun +agent-queue--flutter-exit (flutter _status)
-  "Keep the queue usable in its text view after FLUTTER exits."
-  (let ((buffer (emacs-flutter-session-buffer flutter)))
-    (with-current-buffer buffer
-      (when (+agent-acp-agent-buffer-p +agent-queue--session)
-        (let ((session +agent-queue--session)
-              (origin +agent-queue--origin)
-              (selected +agent-queue--selected)
-              (focused (eq (window-buffer (selected-window)) buffer))
-              (visible (get-buffer-window buffer 'visible)))
-          (+agent-queue-mode)
-          (+agent-queue--initialize session origin)
-          (setq +agent-queue--flutter-failed t
-                +agent-queue--selected selected)
-          (+agent-queue-refresh)
-          (when visible
-            (let ((prior (selected-window)))
-              (when (and (window-live-p origin) (frame-visible-p (window-frame origin)))
-                (select-window origin))
-              (+agent-queue--show buffer)
-              (when (and (not focused) (window-live-p prior) (frame-visible-p (window-frame prior)))
-                (select-frame-set-input-focus (window-frame prior))
-                (select-window prior)))
-            (+agent-queue--watch))
-          t)))))
-
-(defun +agent-queue--open-flutter (session origin)
-  "Open a new Flutter queue for SESSION from ORIGIN."
-  (let* ((flutter (aaron-ui-flutter-open
-                   +agent-queue-buffer-name
-                   '(("queue/state" . +agent-queue--flutter-state)
-                     ("queue/action" . +agent-queue--flutter-action))
-                   (lambda (buffer)
-                     (with-current-buffer buffer
-                       (+agent-queue--initialize session origin)
-                       (use-local-map
-                        (make-composed-keymap (list +agent-queue-mode-map (current-local-map))))
-                       (add-hook 'kill-buffer-hook #'+agent-queue--suspend nil t))
-                     (+agent-queue--show buffer))
-                   #'+agent-queue--flutter-exit))
-         (buffer (emacs-flutter-session-buffer flutter)))
-    (with-current-buffer buffer
-      (unless +agent-queue--flutter-failed
-        (setq-local +agent-queue--flutter flutter)))
-    buffer))
-
-(defun +agent-queue--open-existing (buffer session origin &optional failed)
-  "Use BUFFER for SESSION or create a native panel if BUFFER is nil."
-  (let ((buffer (or buffer (get-buffer-create +agent-queue-buffer-name))))
-    (with-current-buffer buffer
-      (unless (or +agent-queue--flutter (derived-mode-p '+agent-queue-mode))
-        (+agent-queue-mode))
-      (when failed (setq +agent-queue--flutter-failed t))
-      (+agent-queue--initialize session origin)
-      (+agent-queue-refresh))
-    (+agent-queue--show buffer)
-    buffer))
-
 ;;;###autoload
 (defun +agent/queue (&optional session)
   "Manage the queued prompts of agent SESSION."
   (interactive)
-  (let* ((session (+agent-acp-command-buffer session))
-         (origin (selected-window))
-         (buffer (get-buffer +agent-queue-buffer-name))
-         (flutter (and (not (and buffer (buffer-local-value '+agent-queue--flutter-failed buffer)))
-                       (aaron-ui-flutter-available-p))))
-    (when (and buffer
-               (not (eq (not (null flutter))
-                        (not (null (buffer-local-value '+agent-queue--flutter buffer))))))
-      (kill-buffer buffer)
-      (setq buffer nil))
-    (setq buffer
-          (if (and flutter (null buffer))
-              (condition-case err
-                  (+agent-queue--open-flutter session origin)
-                (error
-                 (message "Flutter queue: %s" (error-message-string err))
-                 (+agent-queue--open-existing nil session origin t)))
-            (+agent-queue--open-existing buffer session origin)))
+  (let ((session (+agent-acp-command-buffer session))
+        (origin (selected-window))
+        (buffer (get-buffer-create +agent-queue-buffer-name)))
+    (with-current-buffer buffer
+      (unless (derived-mode-p '+agent-queue-mode) (+agent-queue-mode))
+      (+agent-queue--initialize session origin)
+      (+agent-queue-refresh))
+    (+agent-queue--show buffer)
     (+agent-queue--watch)
     buffer))
 

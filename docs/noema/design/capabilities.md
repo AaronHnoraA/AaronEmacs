@@ -16,6 +16,12 @@ global scope without creating a Research Project. Pi discloses descriptors
 before a requested model turn, never executes Skill instructions on startup,
 and reads bodies on demand through the existing Noema API tools.
 
+`@@pack(noema-webview)` selects the embedded WebView interaction and protocol
+Skills for one run. The pack documents `noema:api:emacs:webview` and the
+Elisp/JavaScript bridge. Access to a running view uses a separate short-lived
+permission issued by `M-x +noema-webview-grant` for one application buffer and
+origin.
+
 ## Sources and precedence
 
 The ordered scopes are:
