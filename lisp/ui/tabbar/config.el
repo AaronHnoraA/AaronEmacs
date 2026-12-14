@@ -18,7 +18,7 @@
 (defvar tab-line-tab-map)
 (defvar +portal-popup-instance-p)
 (defvar-local +tab-line-controls nil
-  "Clickable controls displayed before the current window's buffer tabs.")
+  "Clickable controls pinned to the left of the current window's tab line.")
 (defvar +tab-line-terminal-order nil
   "Ordinary Portal terminals in user-selected order, by buffer identity.")
 
@@ -904,12 +904,11 @@ Keep the current buffer visible and expand around it while space allows."
     segments))
 
 (defun +tab-line-content ()
-  "Return the controls and buffer tabs for the current window."
+  "Return the centered buffer tabs for the current window."
   (when-let* ((buffers (+tab-line-buffer-list)))
     (let ((width (- (window-body-width) 2
                     (+tab-line-segments-width +tab-line-controls))))
-      (append +tab-line-controls
-              (+tab-line-fit-buffers buffers (max 12 width))))))
+      (+tab-line-fit-buffers buffers (max 12 width)))))
 
 (defun +tab-line--flatten-strings (value)
   "Flatten string or nested list VALUE without dropping text properties."
@@ -1028,9 +1027,9 @@ not allocate a fresh compound key during every redisplay."
             (+tab-line-passive-string " " 'tab-line)))
          content)))))
 
-(defun +tab-line-overlay-leading-content (leading centered window-width)
-  "Place CENTERED tabs over contextual LEADING text in WINDOW-WIDTH.
-The tab segment wins both visually and for hit testing where the two meet."
+(defun +tab-line-overlay-leading-content (leading centered window-width &optional reserved-left)
+  "Place CENTERED tabs over LEADING text in WINDOW-WIDTH.
+Reserve RESERVED-LEFT columns for clickable controls at the left edge."
   (cond
    ((null leading) centered)
    ((null centered)
@@ -1039,9 +1038,8 @@ The tab segment wins both visually and for hit testing where the two meet."
     (let* ((content (cdr centered))
            (content-width (+tab-line-segments-width content))
            (centered-p (< content-width (max 1 (- window-width 4))))
-           (left (if centered-p
-                     (max 0 (/ (- window-width content-width) 2))
-                   1))
+           (left (max (min window-width (or reserved-left 0))
+                      (if centered-p (/ (- window-width content-width) 2) 1)))
            (right (+ left content-width))
            ;; The contextual string is an underlay: tabs mask exactly their
            ;; own columns.  Keep both sides so a long breadcrumb visibly
@@ -1052,16 +1050,20 @@ The tab segment wins both visually and for hit testing where the two meet."
                                       (list suffix)))))))
 
 (defun +tab-line-format ()
-  "Render centered tabs over optional contextual text."
+  "Render left-aligned controls alongside centered tabs."
   (let* ((window-width (window-body-width))
          (buffer-name (buffer-name))
-         (leading (+tab-line-leading-content))
+         (controls (when +tab-line-controls
+                     (+tab-line--flatten-strings +tab-line-controls)))
+         (context (+tab-line-leading-content))
+         (leading (if controls (concat controls context) context))
          (centered
           (if (+tab-line-format-cache-valid-p window-width buffer-name)
               +tab-line--format-cache
             (+tab-line-store-format-cache
              window-width buffer-name (+tab-line-format-uncached)))))
-    (+tab-line-overlay-leading-content leading centered window-width)))
+    (+tab-line-overlay-leading-content leading centered window-width
+                                       (and controls (string-width controls)))))
 
 (defun +tab-line-refresh (&rest _)
   "Refresh the centered buffer tab line."
