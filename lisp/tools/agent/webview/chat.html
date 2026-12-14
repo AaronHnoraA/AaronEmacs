@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+<title>Agent Shell</title>
+<style>
+:root{color-scheme:light dark;--background:Canvas;--text:CanvasText;--muted:GrayText;--panel:ButtonFace;--border:ButtonBorder;--accent:LinkText;--selection:Highlight;--warning:var(--text);--success:var(--text);--error:var(--text)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--emacs-background,var(--background));color:var(--emacs-foreground,var(--text));font:var(--font-style,normal) var(--font-weight,400) var(--font-size,14px)/var(--line-height,1.45) var(--font-family,ui-monospace,monospace)}
+::selection{background:var(--emacs-selection-background,Highlight);color:var(--emacs-selection-foreground,HighlightText)}
+body,section,article{min-width:0}
+#shell{height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr) auto auto}
+header,footer,#requests{padding:5px 9px;display:flex;align-items:center;gap:6px}
+header{border-bottom:1px solid var(--border)}footer,#requests:not(:empty){border-top:1px solid var(--border)}
+header,footer{white-space:nowrap;overflow:auto;scrollbar-width:none}
+header button:first-child{font-weight:700}header .spacer,footer .spacer{margin-left:auto}
+header button{overflow:hidden;text-overflow:ellipsis;flex-shrink:1}header .session,header .mode,header .transcript{flex-shrink:0}
+header .effort{color:var(--warning)}header .mode{color:var(--success)}
+footer{flex-wrap:wrap;row-gap:3px}footer .controls,footer .metadata{display:flex;align-items:center;gap:5px;min-width:0}footer .controls{margin-left:auto}
+footer .send{background:var(--accent);color:var(--background);padding-inline:.65em}
+.attachment{max-width:16em;overflow:hidden;text-overflow:ellipsis}.attachments{display:flex;gap:3px;flex-basis:100%;overflow:auto}
+button{background:transparent;color:var(--accent);font:inherit;white-space:nowrap;border:0;border-radius:4px;padding:2px 5px;cursor:pointer}
+button:hover,button:focus-visible{background:var(--panel);outline:1px solid var(--border)}button:disabled{opacity:.55;cursor:default}
+#scroll{overflow:auto;overscroll-behavior:contain;overflow-anchor:none;scrollbar-gutter:stable}
+#transcript,#older,#welcome{padding:0 10px}article{padding:6px 8px;margin:6px 0;overflow-wrap:anywhere}
+article.user{border-left:2px solid var(--accent);background:var(--selection);border-radius:3px}
+article.user,article.reply{position:relative;padding-left:1.6em}
+article.user::before,article.reply::before{position:absolute;left:.45em;color:var(--accent);user-select:none}
+article.user::before{content:'›'}article.reply::before{content:'•';font-size:.8em}
+article.user,article.notice{white-space:pre-wrap}article.thought,summary,.muted{color:var(--muted)}
+article p:first-child{margin-top:0}article p:last-child{margin-bottom:0}article p{margin:.55em 0}
+summary{cursor:pointer}summary .completed{color:var(--success)}summary .failed{color:var(--error)}
+summary .in_progress,summary .pending,.approval-group summary{color:var(--warning)}
+.tool-output{max-height:240px;overflow:auto}.tool-diff .addition{color:var(--success)}.tool-diff .deletion{color:var(--error)}
+pre{background:var(--panel);padding:8px;border-radius:4px;white-space:pre;overflow:auto;margin:.55em 0}
+pre,code,kbd{font-family:var(--code-family,monospace);font-size:var(--code-size,1em)}
+p code,li code,td code{background:var(--panel);border-radius:3px;padding:0 3px}
+table{border-collapse:collapse;display:block;overflow:auto}td,th{padding:.25em .5em;border:1px solid var(--border)}
+blockquote{margin-inline:0;padding-inline:.8em;border-left:2px solid var(--border);color:var(--muted)}
+a{color:var(--accent)}img{max-width:100%;height:auto;vertical-align:middle}hr{border:0;border-top:1px solid var(--border)}
+#preview{max-width:95vw;max-height:95vh;padding:.6em;border:1px solid var(--border);border-radius:6px;background:var(--background);color:var(--text)}
+#preview::backdrop{background:#0009}#preview figure{margin:0;max-width:90vw;max-height:78vh;overflow:auto}
+#preview img{display:block;max-height:78vh;object-fit:contain}#preview div{display:flex;align-items:center;gap:4px}#preview button{margin-left:auto}
+#requests{display:grid;padding-block:0;max-height:34dvh;overflow:auto}.request{display:flex;flex-wrap:wrap;gap:4px;align-items:baseline;padding:4px 0}.request span{color:var(--warning);overflow-wrap:anywhere}
+.approval-group summary{padding:4px 0}.approval-group{min-width:0}
+#status{color:var(--muted);overflow:hidden;text-overflow:ellipsis}#status.running{color:var(--success)}
+#error{color:var(--error);overflow:hidden;text-overflow:ellipsis}#logo{white-space:pre;background:transparent}
+[hidden]{display:none!important}
+</style>
+<div id="shell">
+  <header aria-label="Session controls"></header>
+  <main id="scroll" tabindex="0" aria-label="Transcript">
+    <div id="older"><button id="more" hidden>Load earlier messages</button></div>
+    <div id="welcome"></div><div id="transcript"></div>
+  </main>
+  <section id="requests" aria-label="Pending requests"></section>
+  <footer aria-label="Prompt controls"></footer>
+</div>
+<dialog id="preview" aria-labelledby="preview-label">
+  <div><span id="preview-label"></span><button type="button" title="Close image preview" aria-label="Close image preview">×</button></div>
+  <figure><img></figure>
+</dialog>
+<!-- WEBVIEW_CANVAS_SCRIPTS -->
+</html>

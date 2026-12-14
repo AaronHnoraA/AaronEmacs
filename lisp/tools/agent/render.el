@@ -24,13 +24,13 @@ Managed sessions use a buffer-local `visible' policy."
 (defvar-local +agent-render--bytes 0)
 (defvar +agent-render--replaying nil)
 (defvar-local +agent-render--projected-prose nil
-  "Non-nil while Flutter owns the rendering of this session's agent replies.")
+  "Non-nil while the WebView owns the rendering of this session's agent replies.")
 (defvar +agent-render--bounded-copy nil
   "Keep transcript copies within their requested range.")
 (defvar-local +agent-render--native-labels-pending nil)
 
 (defun +agent-render--relabel (original)
-  "Defer native chat labels when a hidden shell is projected by Flutter."
+  "Defer native chat labels when a hidden shell is projected into a WebView."
   (if (and +agent-render--projected-prose
            (not (get-buffer-window (current-buffer) 'visible)))
       (setq +agent-render--native-labels-pending t)
@@ -45,7 +45,7 @@ Managed sessions use a buffer-local `visible' policy."
       (agent-shell-chat--relabel))))
 
 (defun +agent-render--markdown (original &rest arguments)
-  "Preserve source Markdown for replies painted by the Flutter conversation."
+  "Preserve source Markdown for replies shown in the WebView conversation."
   (if (and +agent-render--projected-prose
            (eq (get-text-property (point-min) 'agent-shell-ui-section) 'body)
            (when-let* ((state (get-text-property (point-min) 'agent-shell-ui-state))

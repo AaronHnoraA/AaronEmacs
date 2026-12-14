@@ -99,7 +99,7 @@ query/cleanup hooks；批量清理跳过进程、单实例视图和登记了结�
    项目目录，主目录或无项目时显示 Dashboard。两个分支都不 kill buffer。
 3. `Cmd-Shift-W` 打开当前 Perspective 的 buffer 选择器；取消不改布局，选择
    buffer 后调用 `kill-buffer`。若选中正在显示的 buffer，原生 kill 后按回退规则
-   修复窗口；选中别处的 buffer 时当前窗格不变。Flutter 聊天 buffer 将结束动作交给
+   修复窗口；选中别处的 buffer 时当前窗格不变。WebView 聊天 buffer 将结束动作交给
    对应的 Agent Shell 会话，并沿用草稿、队列和运行状态确认。`C-x k` 使用同一个选择器。
 
 ### 回退：窗口失去 buffer 后显示什么

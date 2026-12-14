@@ -720,6 +720,9 @@ ADD is `prepend' or `append', as for `set-fontset-font'."
 (dolist (hook '(org-mode-hook markdown-mode-hook gfm-mode-hook))
   (add-hook hook #'aaron-typography-setup-prose-buffer))
 
+(defvar aaron-font-applied-hook nil
+  "Hook run after Aaron's faces, fontsets and font rescaling are applied.")
+
 (with-eval-after-load 'doom-modeline
   (when (member "JetBrainsMono Nerd Font Mono" (font-family-list))
     (set-face-attribute 'doom-modeline nil
@@ -741,7 +744,8 @@ ADD is `prepend' or `append', as for `set-fontset-font'."
   (aaron-font--bind-nerd-symbols-to-fontset)
   (aaron-font--apply-icon-faces)
   (aaron-font--apply-rescale)
-  (aaron-font--apply-document-faces))
+  (aaron-font--apply-document-faces)
+  (run-hooks 'aaron-font-applied-hook))
 
 ;; 启动立即生效
 (aaron/apply-font-config)

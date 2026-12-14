@@ -13,9 +13,6 @@
 
 (defun agent-queue-gui-e2e--enter-panel ()
   (select-window (aaron-ui-float-content-window (agent-queue-gui-e2e--panel)))
-  (when +agent-queue--flutter
-    (let ((session +agent-queue--flutter))
-      (agent-flow-e2e--wait (lambda () (> (emacs-flutter-session-displayed session) 0)))))
   (+agent-queue--snapshot))
 
 (defun agent-queue-gui-e2e-run ()
@@ -51,29 +48,12 @@
             (should (aaron-ui-float-visible-p (agent-queue-gui-e2e--panel)))
             (let ((snapshot (agent-queue-gui-e2e--enter-panel)))
               (should (frame-parent (selected-frame)))
-              (when (aaron-ui-flutter-available-p) (should +agent-queue--flutter))
-              (setq presentation (and +agent-queue--flutter
-                                      (emacs-flutter-session-presentation +agent-queue--flutter)))
-              (when +agent-queue--flutter
-                (should (memq presentation '(emacs-canvas native-gpu)))
-                (should (eq (plist-get (egfx-canvas-info emacs-flutter-egfx--canvas) :backend) presentation))
-                (let ((parent (frame-parent (selected-frame))))
-                  (should (<= (frame-text-width) (* 70 (frame-char-width parent))))
-                  (should (<= (frame-text-height) (* 22 (frame-char-height parent))))))
-              (when (eq presentation 'emacs-canvas)
-                (should (= (plist-get (cdr emacs-flutter-canvas--image) :scale)
-                           (/ 1.0 (frame-scale-factor)))))
+              (setq presentation 'native)
+              (let ((parent (frame-parent (selected-frame))))
+                (should (<= (frame-text-width) (* 70 (frame-char-width parent))))
+                (should (<= (frame-text-height) (* 22 (frame-char-height parent)))))
               (should (equal (plist-get snapshot :items) ["alpha prompt" "beta prompt" "gamma prompt"]))
               (should (= (plist-get snapshot :held) 3)))
-            (when +agent-queue--flutter
-              (let ((buffer (current-buffer)))
-                (agent-flow-e2e--wait
-                 (lambda ()
-                   (with-current-buffer buffer
-                     (or (= +agent-queue--selected 1)
-                         (progn (emacs-flutter-click-at +agent-queue--flutter 38 182) nil)))))
-                (agent-queue-gui-e2e--key "k")
-                (should (= +agent-queue--selected 0))))
             (agent-queue-gui-e2e--key "j")
             (should (= +agent-queue--selected 1))
             (agent-queue-gui-e2e--key "K")
@@ -131,8 +111,8 @@
                         waiting))
             (agent-queue-gui-e2e--key "C-c A j")
             (should (eq (+agent-view-session (current-buffer)) waiting))
-            (if (derived-mode-p '+agent-flutter-chat-draft-mode)
-                (should (+agent-flutter-chat-permissions +agent-flutter-chat--draft-owner))
+            (if (derived-mode-p '+agent-webview-chat-draft-mode)
+                (should (+agent-webview-chat-permissions +agent-webview-chat--draft-owner))
               (should (eq (window-buffer) waiting)))
             (setq result (list :passed t :presentation presentation :native-child-frame t :open-from-prefix t
                                :edit-keys t :compact-defaults t :return-origin t :manager-reports-queue t

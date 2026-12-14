@@ -14,9 +14,7 @@
     (+agent-view-session (window-buffer window))))
 
 (defun agent-manager-gui-e2e--snapshot ()
-  (let ((flutter +agent-manager--flutter))
-    (agent-flow-e2e--wait (lambda () (> (emacs-flutter-session-displayed flutter) 0)))
-    (+agent-manager-flutter--snapshot +agent-manager--model)))
+  (+agent-manager--snapshot +agent-manager--model))
 
 (defun agent-manager-gui-e2e-run ()
   "Return a bounded report from an isolated GUI frame and real ACP clients."
@@ -67,17 +65,12 @@
                     (should (eq (agent-manager-gui-e2e--preview panel) +agent-manager--selected))
                     (agent-manager-gui-e2e--key "k")
                     (should (eq before +agent-manager--selected)))
-                  (let* ((id (+agent-manager-flutter--entity-id research))
-                         (rows (plist-get (agent-manager-gui-e2e--snapshot) :rows))
-                         (index (seq-position rows id (lambda (row expected) (eql (plist-get row :id) expected))))
-                         (buffer (current-buffer)))
-                    (should index)
-                    (agent-flow-e2e--wait
-                     (lambda ()
-                       (with-current-buffer buffer
-                         (or (eq +agent-manager--selected research)
-                             (progn (emacs-flutter-click-at +agent-manager--flutter 32 (+ 118 (* index 76))) nil)))))
-                    (should (aaron-ui-float-visible-p panel)))
+                  (save-excursion
+                    (goto-char (point-min))
+                    (search-forward "Research review")
+                    (button-activate (button-at (match-beginning 0))))
+                  (should (eq +agent-manager--selected research))
+                  (should (aaron-ui-float-visible-p panel))
                   (should (eq (buffer-local-value '+agent-acp-attention research) 'permission))
                   (let ((unread-command-events (append (string-to-list "Research") (list ?\r))))
                     (call-interactively #'+agent-manager-search))

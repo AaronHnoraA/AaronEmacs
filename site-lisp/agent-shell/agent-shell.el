@@ -10216,10 +10216,11 @@ tick, its first busy tick and its ending tick, and on none in between."
                   (agent-shell-chat--animate-live-marker))))
           (setq shell-frames nil))))))
 
-(defun agent-shell--mode-line-model-menu ()
+(defun agent-shell--mode-line-model-menu (&optional on-success)
   "Build a menu keymap for selecting a model from the mode line.
 
-For example: clicking \"[Sonnet]\" shows a popup with all available models."
+For example: clicking \"[Sonnet]\" shows a popup with all available models.
+ON-SUCCESS runs when the agent acknowledges the selection."
   (let ((menu (make-sparse-keymap "LLM model"))
         (shell-buffer (agent-shell--shell-buffer)))
     (seq-do
@@ -10229,16 +10230,18 @@ For example: clicking \"[Sonnet]\" shows a popup with all available models."
                                (lambda () (interactive)
                                  (with-current-buffer ,shell-buffer
                                    (agent-shell--config-option-set-model-id
-                                    :model-id ,(map-elt model :model-id))))
+                                    :model-id ,(map-elt model :model-id)
+                                    :on-success ',on-success)))
                                :button (:toggle . ,(equal (map-elt model :model-id)
                                                           (agent-shell--current-model-id (agent-shell--state)))))))
      (reverse (agent-shell--get-available-models (agent-shell--state))))
     menu))
 
-(defun agent-shell--mode-line-mode-menu ()
+(defun agent-shell--mode-line-mode-menu (&optional on-success)
   "Build a menu keymap for selecting a session mode from the mode line.
 
-For example: clicking \"[Accept Edits]\" shows a popup with all available modes."
+For example: clicking \"[Accept Edits]\" shows a popup with all available modes.
+ON-SUCCESS runs when the agent acknowledges the selection."
   (let ((menu (make-sparse-keymap "Session mode"))
         (shell-buffer (agent-shell--shell-buffer)))
     (seq-do
@@ -10248,17 +10251,19 @@ For example: clicking \"[Accept Edits]\" shows a popup with all available modes.
                                (lambda () (interactive)
                                  (with-current-buffer ,shell-buffer
                                    (agent-shell--config-option-set-mode-id
-                                    :mode-id ,(map-elt mode :id))))
+                                    :mode-id ,(map-elt mode :id)
+                                    :on-success ',on-success)))
                                :button (:toggle . ,(equal (map-elt mode :id)
                                                           (agent-shell--current-mode-id (agent-shell--state)))))))
      (reverse (agent-shell--get-available-modes (agent-shell--state))))
     menu))
 
-(defun agent-shell--mode-line-thought-level-menu ()
+(defun agent-shell--mode-line-thought-level-menu (&optional on-success)
   "Build a menu keymap for selecting a thought level from the mode line.
 
 Clicking the thought level segment in the header/mode-line shows this
-popup."
+popup.
+ON-SUCCESS runs when the agent acknowledges the selection."
   (let ((menu (make-sparse-keymap "Thought level"))
         (shell-buffer (agent-shell--shell-buffer))
         (current-id (agent-shell--current-thought-level-id (agent-shell--state))))
@@ -10269,12 +10274,13 @@ popup."
                                (lambda () (interactive)
                                  (with-current-buffer ,shell-buffer
                                    (agent-shell--config-option-set-thought-level-id
-                                    :thought-level-id ,(map-elt value :value))))
+                                    :thought-level-id ,(map-elt value :value)
+                                    :on-success ',on-success)))
                                :button (:toggle . ,(equal (map-elt value :value) current-id)))))
      (reverse (agent-shell--get-available-thought-levels (agent-shell--state))))
     menu))
 
-(defun agent-shell--mode-line-combined-menu ()
+(defun agent-shell--mode-line-combined-menu (&optional on-success)
   "Build a combined menu keymap exposing all session settings.
 
 The graphical SVG header renders as a single image, so clicks cannot
@@ -10284,13 +10290,13 @@ mode) into submenus."
   (let ((menu (make-sparse-keymap "Agent shell")))
     (when (agent-shell-get-mode-name (agent-shell--state))
       (define-key menu [mode]
-                  `(menu-item "Session mode" ,(agent-shell--mode-line-mode-menu))))
+                  `(menu-item "Session mode" ,(agent-shell--mode-line-mode-menu on-success))))
     (when (agent-shell-get-thought-level-name (agent-shell--state))
       (define-key menu [thought-level]
-                  `(menu-item "Thought level" ,(agent-shell--mode-line-thought-level-menu))))
+                  `(menu-item "Thought level" ,(agent-shell--mode-line-thought-level-menu on-success))))
     (when (agent-shell-get-model-name (agent-shell--state))
       (define-key menu [model]
-                  `(menu-item "LLM model" ,(agent-shell--mode-line-model-menu))))
+                  `(menu-item "LLM model" ,(agent-shell--mode-line-model-menu on-success))))
     menu))
 
 (defun agent-shell--mode-line-format ()

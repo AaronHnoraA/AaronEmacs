@@ -10,7 +10,8 @@
 (require 'seq)
 (require 'subr-x)
 (require 'tools/agent/sessions)
-(require 'aaron-ui-flutter)
+(require 'aaron-ui)
+(require 'button)
 (require 'tools/agent/ui)
 
 (autoload '+agent/history "tools/agent/history" nil t)
@@ -24,13 +25,10 @@
 (declare-function aaron-ui-float-preview-buffer "aaron-ui-float" (panel buffer &rest options))
 (declare-function aaron-ui-float-clear-preview "aaron-ui-float" (panel))
 (declare-function aaron-ui-float-preview-window "aaron-ui-float" (panel))
-(declare-function +agent-manager-flutter--send "tools/agent/manager-flutter" ())
-(declare-function +agent-manager-flutter--show "tools/agent/manager-flutter")
 (autoload '+agent-session-menu "tools/agent/menu" nil t)
 
 (defconst +agent-manager-buffer-name "*Agent Manager*")
 (defvar-local +agent-manager--model nil)
-(defvar-local +agent-manager--flutter nil)
 (defvar-local +agent-manager--timer nil)
 (defvar-local +agent-manager--origin nil)
 (defvar-local +agent-manager--root nil)
@@ -138,7 +136,7 @@
                   :view +agent-manager--view :collapsed +agent-manager--collapsed
                   :total (length all)
                   :attention (cl-count-if #'+agent-manager--needs-attention-p all)))
-      (when +agent-manager--flutter (+agent-manager-flutter--send))
+      (when (derived-mode-p '+agent-manager-mode) (+agent-manager--render))
       (+agent-manager--preview))))
 
 (defun +agent-manager--visible-p ()
@@ -360,32 +358,230 @@ Without a live selection a new client lists the provider's saved conversations."
                 (format "%d%%" (round (* 100.0 (/ (float used) size)))) "—")
             (if (numberp cost) (format "  ·  %s %.2f" (or (plist-get usage :currency) "Cost") cost) ""))))
 
+(defvar +agent-manager--next-id 0)
+(defvar-local +agent-manager--id nil)
+(defvar-local +agent-manager--last-state nil)
+(defconst +agent-manager--page-size 80)
+
+(defun +agent-manager--entity-id (buffer)
+  (with-current-buffer buffer
+    (or +agent-manager--id
+        (setq +agent-manager--id (cl-incf +agent-manager--next-id)))))
+
+(defun +agent-manager--label (text &optional length)
+  (when (stringp text)
+    (let ((limit (or length 150)))
+      (if (> (length text) limit) (concat (substring text 0 limit) "…") text))))
+
+(defun +agent-manager--usage (session)
+  (let* ((usage (plist-get session :usage))
+         (used (plist-get usage :context-used))
+         (size (plist-get usage :context-size))
+         (fraction (and (numberp used) (>= used 0) (numberp size) (> size 0)
+                        (min 1.0 (/ (float used) size)))))
+    (list :name (+agent-manager--label (plist-get session :name))
+          :model (+agent-manager--label
+                  (or (plist-get usage :model) (plist-get usage :model-id) "Model not reported"))
+          :workspace (+agent-manager--label (plist-get session :root) 400)
+          :status (+agent-manager--label (+agent-manager--status-line session))
+          :fraction fraction
+          :context (if fraction (format "Context · %s / %s" (+agent-ui-count used) (+agent-ui-count size))
+                     "Context · not reported")
+          :metrics (vector
+                    (vector "Input tokens" (+agent-ui-usage-count usage :input))
+                    (vector "Output tokens" (+agent-ui-usage-count usage :output))
+                    (vector "Cache read" (+agent-ui-usage-count usage :cached-read))
+                    (vector "Cache write" (+agent-ui-usage-count usage :cached-write))
+                    (vector "Reported cost" (+agent-ui-cost usage))
+                    (vector "Turns" (+agent-ui-count (plist-get usage :turns)))
+                    (vector "Context peak" (+agent-ui-usage-count usage :context-peak))
+                    (vector "Compactions" (+agent-ui-count (plist-get usage :compactions)))))))
+
+(defun +agent-manager--row (session usage)
+  (let ((buffer (plist-get session :buffer)))
+    (list :id (+agent-manager--entity-id buffer)
+          :name (+agent-manager--label (or (plist-get session :name) (buffer-name buffer)))
+          :status (+agent-manager--label
+                   (format "%s · %s" (or (plist-get session :agent) "agent")
+                           (+agent-manager--status-line session)))
+          :color (+agent-manager--state-color session)
+          :activity (+agent-manager--label (+agent-manager--activity session))
+          :meta (+agent-manager--label
+                 (if usage (+agent-manager--usage-line session)
+                   (concat (or (plist-get (plist-get session :group) :label) "Interactive")
+                           " · " (or (plist-get (plist-get session :usage) :model) "Model pending")))))))
+
+(defun +agent-manager--group-id (group)
+  (secure-hash 'sha256 (prin1-to-string group)))
+
+(defun +agent-manager--snapshot (data)
+  "Convert DATA from the manager into a bounded manager view model."
+  (let* ((sessions (plist-get data :sessions))
+         (selected (plist-get data :selected))
+         (query (plist-get data :query))
+         (view (plist-get data :view))
+         (session (seq-find (lambda (entry) (eq (plist-get entry :buffer) selected)) sessions))
+         (groups (seq-group-by #'+agent-manager--group sessions))
+         (entries
+          (apply #'append
+                 (mapcar (lambda (group)
+                           (let* ((key (car group))
+                                  (folded (and (string-empty-p query)
+                                               (member key (plist-get data :collapsed)))))
+                             (cons (list :heading key :length (length (cdr group)) :folded folded)
+                                   (unless folded (cdr group)))))
+                         groups)))
+         (index (or (seq-position entries selected (lambda (entry buffer)
+                                                     (eq (plist-get entry :buffer) buffer)))
+                    0))
+         (start (* (/ index +agent-manager--page-size) +agent-manager--page-size))
+         (page (seq-take (nthcdr start entries) +agent-manager--page-size)))
+    (list :view (symbol-name (or view 'sessions)) :scope (symbol-name (or (plist-get data :scope) 'all))
+          :total (or (plist-get data :total) 0) :attention (or (plist-get data :attention) 0)
+          :query (+agent-manager--label (or query ""))
+          :selected (and session (+agent-manager--entity-id selected))
+          :pageStart start :entryCount (length entries)
+          :rows
+          (vconcat
+           (mapcar
+            (lambda (entry)
+              (if-let* ((group (plist-get entry :heading)))
+                  (let ((root (or (cadr group) "workspace")))
+                    (list :group (+agent-manager--group-id group)
+                          :name (+agent-manager--label (file-name-nondirectory (directory-file-name root)))
+                          :status (+agent-manager--label
+                                   (format "%s · %s" (or (car group) "local") (abbreviate-file-name root)))
+                          :count (plist-get entry :length)
+                          :collapsed (if (plist-get entry :folded) t :false)))
+                (+agent-manager--row entry (eq view 'usage))))
+            page))
+          :status (and session (+agent-manager--label (+agent-manager--status-line session)))
+          :detail (and session (+agent-manager--label
+                                (or (plist-get session :request) (+agent-session-error-text session)) 800))
+          :review (if (memq (plist-get session :attention-kind) '(permission input)) t :false)
+          :usage (and session (eq view 'usage) (+agent-manager--usage session)))))
+
+(defvar-keymap +agent-manager-mode-map
+  :parent special-mode-map
+  "j" #'+agent-manager-next
+  "k" #'+agent-manager-previous
+  "<down>" #'+agent-manager-next
+  "<up>" #'+agent-manager-previous
+  "RET" #'+agent-manager-open
+  "q" #'+agent-manager-hide
+  "<escape>" #'+agent-manager-hide
+  "n" #'+agent-manager-new
+  "i" #'+agent-manager-input
+  "a" #'+agent-manager-review
+  "." #'+agent-session-menu
+  "C-c C-z" #'+agent-session-menu
+  "/" #'+agent-manager-search
+  "p" #'+agent-manager-toggle-project
+  "z" #'+agent-manager-toggle-group
+  "g" #'+agent-manager-refresh
+  "h" #'+agent-manager-resume
+  "Q" #'+agent-manager-queue
+  "l" #'+agent-manager-changes
+  "s" #'+agent-manager-stop
+  "r" #'+agent-manager-rename
+  "R" #'+agent-manager-restart
+  "x" #'+agent-manager-end)
+
+(define-derived-mode +agent-manager-mode special-mode "Agent Manager"
+  (setq-local +agent-manager--model (list :sessions nil) truncate-lines t)
+  (add-hook 'kill-buffer-hook #'+agent-manager--killed-h nil t))
+
+(defun +agent-manager--render ()
+  (let* ((snapshot (+agent-manager--snapshot +agent-manager--model))
+         (selected (plist-get snapshot :selected))
+         (inhibit-read-only t)
+         location)
+    (erase-buffer)
+    (insert (propertize (format "Agents · %s · %d sessions
+
+"
+                                (plist-get snapshot :scope) (plist-get snapshot :total))
+                        'face 'bold))
+    (dolist (entry '(("New" . +agent-manager-new) ("Filter" . +agent-manager-search)
+                     ("Scope" . +agent-manager-toggle-project) ("Close" . +agent-manager-hide)))
+      (insert-text-button (car entry) 'follow-link t 'action
+                          (lambda (_) (call-interactively (cdr entry))))
+      (insert "    "))
+    (insert "
+
+")
+    (mapc
+     (lambda (row)
+       (if (plist-get row :group)
+           (insert (propertize (format "%s %s (%d)
+"
+                                       (if (eq (plist-get row :collapsed) t) "▸" "▾")
+                                       (plist-get row :name) (plist-get row :count)) 'face 'shadow))
+         (let* ((id (plist-get row :id))
+                (active (eql id selected))
+                (session (seq-find
+                          (lambda (entry) (eql id (+agent-manager--entity-id (plist-get entry :buffer))))
+                          (plist-get +agent-manager--model :sessions))))
+           (when active (setq location (point)))
+           (insert (if active "› " "  "))
+           (insert-text-button (plist-get row :name) 'follow-link t 'action
+                               (lambda (_) (+agent-manager-select (plist-get session :buffer))))
+           (insert "  " (plist-get row :status) "
+")
+           (when-let* ((activity (plist-get row :activity)))
+             (insert "    " (propertize activity 'face 'shadow) "
+")))))
+     (plist-get snapshot :rows))
+    (when-let* ((detail (plist-get snapshot :detail)))
+      (insert "
+" detail "
+"))
+    (when-let* ((usage (plist-get snapshot :usage)))
+      (insert "
+" (plist-get usage :context) "
+")
+      (mapc (lambda (metric) (insert (aref metric 0) "  " (aref metric 1) "
+"))
+            (plist-get usage :metrics)))
+    (goto-char (or location (point-min)))
+    (dolist (window (get-buffer-window-list (current-buffer) nil t))
+      (set-window-point window (point)))))
+
 (defun +agent-manager-show (&optional view project)
   "Show VIEW in the shared manager, optionally restricted to PROJECT."
-  (let* ((visible (+agent-manager--visible-p))
-         (panel (and (featurep 'aaron-ui-float)
-                     (when-let* ((buffer (get-buffer +agent-manager-buffer-name)))
-                       (aaron-ui-float-panel-for-buffer buffer))))
-         (fresh-source (not (and panel (eq (selected-frame) (aaron-ui-float-panel-frame panel)))))
+  (let* ((buffer (get-buffer-create +agent-manager-buffer-name))
          (origin (selected-window))
-         (source-agent (let ((session (+agent-view-session (window-buffer))))
-                         (cond ((+agent-acp-agent-buffer-p (current-buffer)) (current-buffer))
-                               ((+agent-acp-agent-buffer-p session) session))))
+         (source (+agent-view-session (window-buffer origin)))
          (directory default-directory)
          (target (remote-file-name-target directory))
-         (root (or (and source-agent (buffer-local-value '+agent-acp-session-root source-agent))
-                   (+agent-acp-project-root))))
-    (if (and (display-graphic-p) (require 'aaron-ui-float nil t)
-             (aaron-ui-float-available-p) (aaron-ui-flutter-available-p))
-        (progn
-          (require 'tools/agent/manager-flutter)
-          (condition-case err
-              (+agent-manager-flutter--show view project (or (not visible) fresh-source)
-                                           origin source-agent directory target root)
-            (error
-             (message "Flutter manager: %s" (error-message-string err))
-             (+agent/sessions-table project (eq view 'attention)))))
-      (+agent/sessions-table project (eq view 'attention)))))
+         (root (or (and (+agent-acp-agent-buffer-p source)
+                        (buffer-local-value '+agent-acp-session-root source))
+                   (+agent-acp-project-root)))
+         (float (and (display-graphic-p) (require 'aaron-ui-float nil t)
+                     (aaron-ui-float-available-p))))
+    (with-current-buffer buffer
+      (unless (derived-mode-p '+agent-manager-mode) (+agent-manager-mode))
+      (unless (eq (window-buffer origin) buffer)
+        (unless (and (equal root +agent-manager--root) (equal target +agent-manager--target))
+          (setq +agent-manager--query "" +agent-manager--selected nil))
+        (setq +agent-manager--origin origin +agent-manager--root root
+              +agent-manager--target target +agent-manager--directory directory
+              default-directory directory)
+        (when (+agent-acp-agent-buffer-p source) (setq +agent-manager--selected source)))
+      (when view
+        (setq +agent-manager--view view
+              +agent-manager--scope (cond ((eq view 'attention) 'attention)
+                                         (project 'project) (t 'all)))))
+    (let ((panel (if float
+                     (aaron-ui-float-show buffer :key 'agent-manager :title "Agents"
+                                          :width '(fraction 0.72 96) :height '(fraction 0.68 30)
+                                          :kill-on-close t :on-hide #'+agent-manager--suspend)
+                   (pop-to-buffer buffer))))
+      (with-current-buffer buffer
+        (add-hook '+agent-acp-changed-functions #'+agent-manager--changed-h)
+        (setq +agent-manager--watching t)
+        (+agent-manager-refresh))
+      panel)))
 
 ;;;###autoload
 (defun +agent/manager (&optional all-projects)

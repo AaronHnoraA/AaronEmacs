@@ -41,7 +41,10 @@ Canvas image support and refresh API."
 (with-eval-after-load 'egfx
   (when (eq system-type 'darwin)
     (let ((module (expand-file-name
-                   (or egfx--native-module-file "var/emacs-flutter/egfx-canvas/egfx-core.dylib")
+                   (or egfx--native-module-file
+                       (format "var/egfx-native/0.2.1/egfx-core-%s.dylib"
+                               (if (string-prefix-p "aarch64-" system-configuration)
+                                   "arm64" (car (split-string system-configuration "-")))))
                    user-emacs-directory)))
       (when (file-readable-p module)
         (setq egfx--native-module-file module)))))

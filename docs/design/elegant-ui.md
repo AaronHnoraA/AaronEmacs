@@ -3,7 +3,7 @@
 ## 范围
 
 本文记录 Yi 现有界面的构建方式、主题来源和浮窗边界。新建复杂 GUI 采用
-Flutter/Dart 的方向见 [Yi 的应用架构](../architecture.md#yi-的应用架构)。原生
+WebView 的接入见 [Yi 的应用架构](../architecture.md#yi-的应用架构)。原生
 Customize 仍负责编辑 `config` 设置，Transient 仍负责命令菜单；Noema 的
 CSS 与编辑器组件由 Noema 自己维护。
 
@@ -19,8 +19,8 @@ Noema 继续由自己的 `pages/style.css` 独占现有配色和 Markdown 宽度
 底色。标签栏、mode line、Org 标题和补全列表使用同一套主题色，减少
 与正文竞争注意力的高饱和色块。Noema 的已提交 CSS token 仍导出 Wave。
 
-复杂 GUI 使用 Flutter Widget。Aaron UI 提供主题色、字形和浮窗，
-业务模块持有可复用的命令、事件与状态。Dart 通过注册的异步能力读取模型和提交操作。
+图形 Agent Shell 正文使用 EGFX 原生 WebView。Aaron UI 提供主题色、字形和浮窗，
+业务模块持有可复用的命令、事件与状态。WebView 通过注册的异步消息读取模型和提交操作。
 设置、诊断、监控和历史预览使用各自的原生 Buffer。
 
 `aaron-ui-float-show` 负责子 Frame 的位置、标题栏、焦点、隐藏及关闭。
@@ -32,30 +32,29 @@ Noema 继续由自己的 `pages/style.css` 独占现有配色和 Markdown 宽度
 
 | 用途 | 当前 API |
 | --- | --- |
-| Flutter 应用 | `aaron-ui-flutter-open` 复用独立宿主，EGFX 选择 GPU 呈现或 Emacs Native Canvas。 |
+| WebView 应用 | `webview-canvas-open` 通过 EGFX 挂载系统 WebView。 |
 | 原生报告与工具 | `aaron-ui-board`、Customize、Transient 和现有 Emacs 模式。 |
 | 浮窗 | `aaron-ui-float-show` 和 `aaron-ui-float-preview-buffer`。 |
 | 编辑 | 原生 Buffer、Window、Keymap 和 Minibuffer。 |
 | 外部像素 | `aaron-ui-native-canvas-available-p`、Canvas 图像和 `canvas-refresh`。 |
 | WebView 与 Ghostty | Portal.el 管理独立原生视图。 |
-| 未加载的依赖 | 首次打开相关入口才初始化 Flutter 和 EGFX。 |
+| 未加载的依赖 | 首次打开相关入口才初始化 WebView 和 EGFX。 |
 
 ## 契约
 
-- **C1** Aaron UI 提供统一语义色。Flutter 应用按宿主发送的主题和外观状态更新。
+- **C1** Aaron UI 提供统一语义色。WebView 应用按宿主发送的主题和外观状态更新。
   Agent Shell 的正文和代码使用 Emacs 的默认字体和汉字回退字体，草稿保留原生字体设置。
-- **C2** 复杂 GUI 使用 Flutter，原生报告可使用 `aaron-ui-board`。
+- **C2** Agent Shell 使用 WebView，原生报告可使用 `aaron-ui-board`。
 - **C3** `aaron-ui-float-show` 展示普通 Buffer，共用标题栏、焦点、隐藏和关闭。
-  Flutter 会话管理器、队列和文档首次打开的尺寸上限分别为父窗的
-  96 列 × 30 行、70 列 × 22 行和 100 列 × 31 行。显式放大后可恢复。
+  会话管理器和队列首次打开的尺寸上限分别为父窗的
+  96 列 × 30 行和 70 列 × 22 行。显式放大后可恢复。
 - **C4** Config 管理直接使用原生 Customize；注册表、校验、应用与存储由
   Config 后端负责，不另建设置界面。
-- **C5** Flutter 应用与 EGFX 在相关入口打开时初始化。
-- **C6** 文档浮窗使用 Flutter Markdown，保留导航历史、目录和链接。TTY 及
-  图形宿主不可用时打开原生只读文档。
+- **C5** WebView 与 EGFX 在相关入口打开时初始化。
+- **C6** 文档入口打开原生只读 Markdown，表头保留已登记的文档操作。
 - **C7** 启动 Dashboard 的 `[config]` 仍调用原生 `config-board`，设置的
   控件、校验和保存只由 Customize 与 Config 后端负责。
-- **C8** `[docs]` 使用 Flutter 文档浮窗打开 `documentation-center.md`，再从
+- **C8** `[docs]` 使用原生只读 Buffer 打开 `documentation-center.md`，再从
   该页进入 Emacs、Noema 和 Config 的现有 Markdown 文档；官方 Emacs 手册
   仍用 Info。相同入口在 `config-dispatch` 的 `h`。Dashboard 导航按钮在窗口
   显示后按实际字形宽度居中，不触发滚动；导航区域的结束 marker 不随随后
@@ -67,9 +66,7 @@ Noema 继续由自己的 `pages/style.css` 独占现有配色和 Markdown 宽度
   用仓库真实路径作为工作目录，单次提问只显示最终答案，回答后释放。
   默认 Codex `gpt-6-luna` 模型由 Config 注册项
   `+config-ask-model` 修改，沿用现有 Codex 登录态。
-- **C10** 文档浮窗标题栏右侧不另放翻页文字；红色关闭、黄色隐藏，绿色左键
-  上一页、右键下一页。`C-c C-=` 切换大小。同一 Flutter reader 中切换文档，
-  保留用户拖动后的位置。
+- **C10** 文档使用当前 Markdown 模式的导航、搜索和链接命令。
 - **C11** `[monitor]`、`+performance/watch` 和皮卡丘的 `+activity/board`
   共用一个 Performance Watch buffer 和一组红黄绿标题栏。任务数据、筛选、行操作
   与原生管理器入口位于“后台任务”页签；Noema 页签显示现有宿主和任务缓存，
@@ -86,15 +83,15 @@ Noema 继续由自己的 `pages/style.css` 独占现有配色和 Markdown 宽度
 
 - **C12** 浮窗可通过公共 `aaron-ui-float-preview-buffer` 在原内容旁显示已有 buffer，
   使用 `aaron-ui-float-clear-preview` 撤下临时窗口。预览不复制 buffer，不改变显示
-  owner；隐藏、关闭时先释放预览窗口。Flutter 按内容窗口重新布局，
+  owner；隐藏、关闭时先释放预览窗口。WebView 按内容窗口重新布局，
   不使用当前选中的预览窗口宽度。
 
 - **C13** 文档浮窗的阅读区居中，至多 112 字符单元。宽度达到 102 单元且有
   目录时，左栏占 26 单元，与正文各自滚动；中间用主题细线区分。更窄时正文
   占满阅读区，工具行的「目录」按钮打开可滚动的目录抽屉，选择标题跳转并收起，
   取消时保留正文位置。两种布局的动作区与阅读区左边缘对齐。
-- **C14** Flutter 宿主由 EGFX 在允许的窗口选择原生 GPU 呈现或 Canvas 回退。
-- **C15** Flutter 项目从独立宿主的脚手架开始。原生 Canvas 示例可单独运行。
+- **C14** EGFX 通过原生容器挂载系统 WebView。TTY 使用原生 Agent Shell。
+- **C15** WebView 项目从独立宿主的 HTML 入口开始。原生 Canvas 示例可单独运行。
 - **C16** 文档浮窗在本次阅读历史内复用相同文件版本的 Markdown 内容。
   阅读历史保留最近 64 项。解析版本持有自己的标题引用表，随历史淘汰或浮窗关闭
   一同释放。重新打开当前同一页保留 Runtime、位置和导航历史，检测到文件版本
@@ -113,7 +110,7 @@ Noema 继续由自己的 `pages/style.css` 独占现有配色和 Markdown 宽度
 
 - `lisp/core/aaron-ui/aaron-ui.el`：Aaron 色板与主题选择。
 - `lisp/core/aaron-ui/aaron-ui-starter.el`：文本与图形挂载、原生文本和 Native Canvas 示例。
-- `lisp/core/aaron-ui/aaron-ui-float.el`：普通 Buffer 与 Flutter 画布 的浮窗承载。
+- `lisp/core/aaron-ui/aaron-ui-float.el`：普通 Buffer 与原生视图的浮窗承载。
 - `lisp/core/aaron-ui/aaron-ui-docs.el`：通用 Markdown 文档浮窗与个人配置文档入口。
 - `lisp/ui/theme/config.el`：包声明、延迟加载入口与 Dashboard `[config]` 动作。
 - `lisp/core/config-tools.el`：原生 Config 菜单和文档入口。

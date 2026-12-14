@@ -209,6 +209,7 @@ ui-test:
 	$(EMACS) --batch -Q --eval '(setq user-emacs-directory (file-name-as-directory "$(CURDIR)") load-prefer-newer t native-comp-enable-subr-trampolines nil)' --eval '(require (quote package))' --eval '(package-initialize)' -L lisp/core -L lisp/core/aaron-ui -l test/aaron-ui-migration-tests.el -f ert-run-tests-batch-and-exit
 	$(BATCH) -l test/noema-icon-tests.el -f ert-run-tests-batch-and-exit
 	$(BATCH) -l test/init-open-place-tests.el -f ert-run-tests-batch-and-exit
+	$(BATCH) -l test/agent-webview-chat-tests.el -f ert-run-tests-batch-and-exit
 	$(BATCH) -l test/init-windows-tests.el -l test/init-window-lifecycle-tests.el -l test/init-frame-buffers-tests.el -l test/agent-buffer-management-tests.el -l test/agent-display-audit-tests.el -l test/agent-manager-tests.el -l test/agent-pages-ui-tests.el -l test/agent-lifecycle-e2e.el -l test/agent-acp-tests.el -l test/popup-agent-tests.el -l test/init-output-frame-tests.el -l test/agent-runtime-tests.el -f ert-run-tests-batch-and-exit
 	$(BATCH) -l test/init-ui-dashboard-tests.el -f ert-run-tests-batch-and-exit
 	$(BATCH) -l test/init-ui-modeline-tests.el -f ert-run-tests-batch-and-exit
