@@ -1854,7 +1854,7 @@ g, l, q and Escape were Portal reload/back, quit-window and the Meta prefix."
     ;; Modifier chords stay with Emacs; ESC itself is never taken.
     (should-not (eq (key-binding (kbd "M-x")) #'+noema-portal/deliver-key))
     (should-not (eq (key-binding (kbd "C-x")) #'+noema-portal/deliver-key))
-    (should-not (lookup-key +noema-portal-keys-mode-map (kbd "ESC")))))
+    (should-not (commandp (lookup-key +noema-portal-keys-mode-map (kbd "ESC"))))))
 
 (ert-deftest +noema-portal-delivered-key-goes-to-the-page-and-refocuses ()
   "A delivered key is forwarded as the page's key command and the page takes focus."

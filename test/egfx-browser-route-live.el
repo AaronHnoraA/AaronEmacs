@@ -19,14 +19,13 @@
         (save-window-excursion
           (write-region "<!doctype html><title>EGFX fixture</title><button>Test</button>"
                         nil file nil 'silent)
-          (setq page (aaron-open-url-with-backend (concat "file://" file)
-                                                 (aaron-open-resolve-backend 'url) t))
+          (setq page (aaron-open-url-with-backend (concat "file://" file) 'egfx t))
           (should (eq (window-buffer (selected-window)) page))
           (with-current-buffer page
             (should (eq (keymap-lookup (current-local-map) "M-w") '+windows/close-window))
-            (should (eq (keymap-lookup (current-local-map) "s-f") 'egfx-browser-find))
+            (should (eq (keymap-lookup (current-local-map) "s-f") '+browser-egfx/find))
             (when (eq mac-command-modifier 'meta)
-              (should (eq (keymap-lookup (current-local-map) "M-f") 'egfx-browser-find))
+              (should (eq (keymap-lookup (current-local-map) "M-f") '+browser-egfx/find))
               (should (eq (keymap-lookup (current-local-map) "M-t") 'egfx-browser-open)))
             (let ((deadline (+ (float-time) 10)))
               (while (and (< (float-time) deadline)
@@ -43,10 +42,30 @@
       (when (buffer-live-p page) (kill-buffer page))
       (delete-directory directory t))))
 
+(defun egfx-browser-route-live--wait-title (page title)
+  "Wait until native PAGE reports TITLE."
+  (with-current-buffer page
+    (let ((deadline (+ (float-time) 5))
+          (read-title (if (derived-mode-p 'ewv-mode)
+                          (lambda () (ewv--call-native (ewv-current) 'title))
+                        (lambda () (plist-get (egfx-browser-state) :title)))))
+      (while (and (< (float-time) deadline) (not (equal (funcall read-title) title)))
+        (accept-process-output nil 0.03)
+        (redisplay t))
+      (should (equal (funcall read-title) title)))))
+
 (ert-deftest egfx-browser-route-live-keeps-noema-in-a-private-view-with-its-name ()
   (should (eq window-system 'ns))
   (require 'noema/bridge/config)
-  (let* ((body "<!doctype html><title>Private fixture</title><p>Noema fixture</p>")
+  (let* ((body "<!doctype html><title>Private fixture</title><input autofocus><script>
+      const keys = [];
+      addEventListener('keydown', (event) => {
+        if (!event.isTrusted || !event.metaKey) return;
+        keys.push(event.code);
+        document.title = keys.join(',');
+        event.preventDefault();
+      });
+      </script>")
          (server (make-network-process
                   :name "egfx-noema-fixture" :server t :host "127.0.0.1"
                   :service t :family 'ipv4 :noquery t
@@ -64,21 +83,28 @@
           (cl-letf (((symbol-function '+noema/command) #'ignore))
             (setq page (+noema-portal-open-client
                         (+noema--server-url "/?client=noema%3Aegfx-fixture") client)))
-          (let ((deadline (+ (float-time) 10)))
-            (while (and (< (float-time) deadline)
-                        (not (equal (plist-get (egfx-browser-state page) :title) "Private fixture")))
-              (accept-process-output nil 0.03)
-              (redisplay t)))
-          (let ((state (egfx-browser-state page)))
-            (should (equal (plist-get state :title) "Private fixture"))
-            (should (plist-get state :private)))
+          (egfx-browser-route-live--wait-title page "Private fixture")
+          (with-current-buffer page
+            (if (derived-mode-p 'ewv-mode)
+                (should (ewv-current))
+              (should (plist-get (egfx-browser-state page) :private))))
           (should (eq (+noema-portal--session-buffer client) page))
           (should (equal (buffer-name page) "*Noema*"))
           (redisplay t)
           (should (= (window-header-line-height (selected-window)) 0))
           (should (> (window-tab-line-height (selected-window)) 0))
           (with-current-buffer page
-            (should (= (length +tab-line-controls) 5))))
+            (should (= (length +tab-line-controls) 5)))
+          (should (portal-view--with-frame-title (selected-frame) #'portal-test-native-target-frame))
+          (select-frame-set-input-focus (selected-frame))
+          (cl-letf (((symbol-function '+noema/command) #'ignore))
+            (+noema-portal-focus page))
+          (dolist (key (list (list 30 "]") (list 30 "」") (list 33 "[")
+                             (list 3 "f") (list 15 "r") (list 19 "2")))
+            (should (portal-test-native-key (car key) (ash 1 20) (cadr key))))
+          (egfx-browser-route-live--wait-title
+           page "BracketRight,BracketRight,BracketLeft,KeyF,KeyR,Digit2"))
+      (portal-test-native-target-frame nil)
       (when (buffer-live-p page)
         (cl-letf (((symbol-function '+noema--notify-client-closed) #'ignore))
           (kill-buffer page)))

@@ -19,8 +19,10 @@ Elisp 持有会话状态与命令权限。Web 前端通过应用定义的消息�
 | 原 Portal 自带的 Markdown 预览、Excalidraw、Hello / About 和系统启动器 | 随旧包退出配置。已有用户文件保留。 |
 
 网页获得键盘时直接接收 `Esc`。`Cmd-.` 把键盘交还 Emacs，
-`Cmd` 加方向键由 Emacs 处理。站点登录和站点缩放记录需在 EGFX 中重新建立。
-仍需验收全部 Command 组合键、Noema 主 frame 导航限制及完整 Jupyter 和幻灯片交互。
+`Cmd` 加方向键由 Emacs 处理。普通 EGFX 网页的 Command 键沿用 Portal 的历史、
+刷新、地址、书签、查找、缩放和打印映射。Noema 页面接收 Command 加括号、候选数字、
+查找、引用、编辑和导出快捷键，中文输入法的括号形式也可跳转。
+站点登录和站点缩放记录需在 EGFX 中重新建立。
 
 简单页面、长页面、真实终端和多窗口场景都应使用相同的输入与窗口尺寸对照。终端先沿用 Portal 的 `benchmark.sh` 记录宿主 RSS、协议回复延迟和 scrollback 负载。显示帧间隔和按键到屏幕更新用 macOS 呈现跟踪单独记录。
 

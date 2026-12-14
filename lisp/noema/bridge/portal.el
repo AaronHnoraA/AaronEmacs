@@ -25,6 +25,8 @@
 (declare-function egfx-browser-focus-web "egfx-browser" ())
 (declare-function egfx-browser-goto "egfx-browser" (url))
 (defvar egfx-browser--url)
+(defvar egfx-browser--canvas)
+(defvar-local +noema-portal--browser-application-keys nil)
 (defvar +noema--app-buffer)
 (defvar +noema--split-counter)
 (defvar +noema--client-id)
@@ -66,8 +68,21 @@ Wiki surface that asked to open a note."
   "Leave the name of a Noema page to its existing buffer registry."
   (unless (+noema-portal-buffer-p (current-buffer)) (funcall original)))
 
+(defun +noema-portal--enable-browser-application-keys (&optional buffer &rest _)
+  "Retain application shortcut routing on the WebView mounted for BUFFER."
+  (with-current-buffer (or buffer (current-buffer))
+    (when (and (eq system-type 'darwin)
+               (bound-and-true-p egfx-browser--canvas)
+               (fboundp '+browser-egfx--application-shortcuts-p)
+               (+browser-egfx--application-shortcuts-p)
+               (+noema-portal-buffer-p (current-buffer))
+               (not (eq +noema-portal--browser-application-keys egfx-browser--canvas)))
+      (when (egfx-native-call egfx-browser--canvas 'set-application-shortcuts t)
+        (setq +noema-portal--browser-application-keys egfx-browser--canvas)))))
+
 (with-eval-after-load 'egfx-browser
-  (advice-add 'egfx-browser--update-buffer-name :around #'+noema-portal--egfx-buffer-name-a))
+  (advice-add 'egfx-browser--update-buffer-name :around #'+noema-portal--egfx-buffer-name-a)
+  (advice-add 'egfx-browser--mount-in-window :after #'+noema-portal--enable-browser-application-keys))
 
 (defun +noema-portal--open-view (url name)
   "Create the native WebView for URL in a buffer named NAME."
@@ -151,6 +166,25 @@ Wiki surface that asked to open a note."
 (declare-function noema--xwidget-recovery-detail "noema-xwidget-keys" (event))
 (declare-function noema--forward-recovery-key "noema-xwidget-keys" (buffer detail))
 
+(defconst +noema-portal--document-command-keys
+  '("[" "]" "「" "」" "【" "】" "［" "］" "〔" "〕" "/" "?"
+    "a" "b" "f" "i" "p" "r" "R" "s" "z" "Z"
+    "0" "1" "2" "3" "4" "5" "6" "7" "8" "9" "\\" "=" "+" "-" "_")
+  "Command chords the Noema page handles when Emacs has the keyboard.")
+
+(defun +noema-portal--recovery-detail (event)
+  "Translate EVENT for the Noema page, including input-method bracket variants."
+  (when-let* ((detail (noema--xwidget-recovery-detail event)))
+    (let* ((key (alist-get 'key detail))
+           (bracket (cond ((member key '("[" "「" "【" "［" "〔")) "[")
+                          ((member key '("]" "」" "】" "］" "〕")) "]"))))
+      (when bracket
+        (setf (alist-get 'key detail) bracket
+              (alist-get 'code detail) (if (equal bracket "[") "BracketLeft" "BracketRight")))
+      (when (memq 'super (event-modifiers event))
+        (setf (alist-get 'metaKey detail) t))
+      detail)))
+
 (defun +noema-portal/deliver-key (event)
   "Give this Noema page the keyboard back and deliver EVENT to it.
 A Noema pane's keys reach Emacs only while Emacs holds the keyboard (after
@@ -162,7 +196,7 @@ l, r, q, Escape...), so they go to the page, as an xwidget pane's recovery
 map does."
   (interactive (list last-command-event))
   (let ((buffer (current-buffer)))
-    (when-let* ((detail (noema--xwidget-recovery-detail event)))
+    (when-let* ((detail (+noema-portal--recovery-detail event)))
       (run-at-time 0 nil #'noema--forward-recovery-key buffer detail))
     (+noema-portal-focus buffer)))
 
@@ -172,8 +206,7 @@ map does."
   (+noema-portal-focus (current-buffer)))
 
 (defvar-keymap +noema-portal-keys-mode-map
-  :doc "Plain keys of a Noema Portal pane while Emacs holds the keyboard.
-Modifier chords stay with Emacs: the page forwards those on purpose."
+  :doc "Document shortcuts for a Noema pane while Emacs holds the keyboard."
   "RET" #'+noema-portal/enter
   "<return>" #'+noema-portal/enter)
 
@@ -188,10 +221,15 @@ Modifier chords stay with Emacs: the page forwards those on purpose."
                "<prior>" "<next>"))
   (keymap-set +noema-portal-keys-mode-map key #'+noema-portal/deliver-key))
 
+(dolist (key +noema-portal--document-command-keys)
+  (dolist (prefix '("M-" "s-"))
+    (keymap-set +noema-portal-keys-mode-map (concat prefix key) #'+noema-portal/deliver-key)))
+
 (define-minor-mode +noema-portal-keys-mode
-  "Deliver a Noema Portal pane's plain keys to the page, not to Portal's browser keys."
+  "Deliver Noema document keys to the visible WebView."
   :init-value nil
-  :lighter nil)
+  :lighter nil
+  (when +noema-portal-keys-mode (+noema-portal--enable-browser-application-keys)))
 
 (defvar +noema-portal--keys-emulation-alist
   `((+noema-portal-keys-mode . ,+noema-portal-keys-mode-map))

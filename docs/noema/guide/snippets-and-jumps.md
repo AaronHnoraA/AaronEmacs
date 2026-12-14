@@ -32,7 +32,8 @@ ranking** to clear it.
 
 ## Editing fields
 
-- Tab and Cmd+] move forward; Shift-Tab and Cmd+[ move backward.
+- Tab and Cmd+] move forward. Shift-Tab and Cmd+[ move backward.
+- The corresponding Chinese input-method brackets work for the same chords, including Cmd+」 and Cmd+「.
 - Fields do not wrap at either end.
 - Mirrors are synchronized when leaving their source field.
 - Nested snippets complete before returning to the parent snippet.

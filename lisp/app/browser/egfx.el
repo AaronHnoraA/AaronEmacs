@@ -7,8 +7,10 @@
 (require 'remote-core)
 (require 'seq)
 
+(declare-function egfx-browser--native-capabilities "egfx-browser-webview" ())
 (declare-function egfx-browser-available-p "egfx-browser" (&optional frame))
 (declare-function +noema-portal-buffer-p "noema/bridge/portal" (buffer))
+(declare-function egfx-browser-find "egfx-browser" (query &optional backward))
 (declare-function egfx-browser-goto "egfx-browser" (url))
 (declare-function egfx-browser-open "egfx-browser" (&optional url other-window))
 (declare-function egfx-browser-open-private "egfx-browser" (&optional url other-window))
@@ -23,7 +25,7 @@
 (defvar +buffer-single-instance)
 (defvar egfx-browser--web-focused)
 (defvar egfx-browser--native-module-file)
-(defvar egfx-browser--loaded-module-file)
+(defvar egfx-browser--loaded-module-file nil)
 (defvar-local +browser-egfx--preview-url nil)
 
 (defconst +browser-egfx-package-url "https://github.com/emacs-gfx/egfx-browser.git")
@@ -95,19 +97,29 @@
                 (delete-directory temporary t)))))
         (add-to-list 'load-path cached)))))
 
+(defun +browser-egfx--application-shortcuts-p ()
+  "Return non-nil when the loaded provider supports application shortcuts."
+  (and (fboundp 'egfx-browser--native-capabilities)
+       (member "application-shortcuts"
+               (split-string (egfx-browser--native-capabilities) "," t))))
+
 (defun +browser-egfx--macos-module ()
-  "Build and return the macOS WebKit module with the Emacs key policy."
-  (let* ((source (expand-file-name "native" (file-name-directory (locate-library "egfx-browser"))))
-         (headers (expand-file-name "native/include" (file-name-directory (locate-library "egfx"))))
-         (script (expand-file-name "scripts/build-aaron-egfx-browser" user-emacs-directory))
-         (patch (expand-file-name "config/egfx-browser-macos-input.patch" user-emacs-directory))
-         (module (expand-file-name
-                  (format "var/egfx-browser/%s/egfx-browser-webview.dylib"
-                          +browser-egfx-package-revision)
-                  user-emacs-directory)))
-    (unless (equal (bound-and-true-p egfx-browser--loaded-module-file) module)
-      (when (bound-and-true-p egfx-browser--loaded-module-file)
-        (user-error "Restart Emacs to load the WebKit keyboard update"))
+  "Build or reuse the macOS WebKit module with the Emacs keyboard policy."
+  (cond
+   ((+browser-egfx--application-shortcuts-p)
+    ;; Canvas and EGFX Browser share the native WebView provider in a process.
+    (bound-and-true-p egfx-browser--loaded-module-file))
+   ((fboundp 'egfx-browser--native-capabilities)
+    (user-error "Restart Emacs to load the WebKit keyboard update"))
+   (t
+    (let* ((source (expand-file-name "native" (file-name-directory (locate-library "egfx-browser"))))
+           (headers (expand-file-name "native/include" (file-name-directory (locate-library "egfx"))))
+           (script (expand-file-name "scripts/build-aaron-egfx-browser" user-emacs-directory))
+           (patch (expand-file-name "config/egfx-browser-macos-input.patch" user-emacs-directory))
+           (module (expand-file-name
+                    (format "var/egfx-browser/%s/egfx-browser-webview.dylib"
+                            +browser-egfx-package-revision)
+                    user-emacs-directory)))
       (when (or (not (file-exists-p module))
                 (file-newer-than-file-p script module)
                 (file-newer-than-file-p patch module))
@@ -118,8 +130,8 @@
           (unless (eq 0 (process-file "/bin/sh" nil (current-buffer) t
                                       script source headers module
                                       (expand-file-name invocation-name invocation-directory)))
-            (user-error "EGFX WebKit build failed. See %s" (buffer-name))))))
-    module))
+            (user-error "EGFX WebKit build failed. See %s" (buffer-name)))))
+      module))))
 
 (defun +browser-egfx-ensure ()
   "Prepare the graphical EGFX URL backend on demand."
@@ -274,36 +286,103 @@
   (setq-local +buffer-single-instance t
               mode-line-process '(:eval (+browser-egfx--keyboard-owner))))
 
-(with-eval-after-load 'egfx-browser
-  (add-hook 'egfx-browser-mode-hook #'+browser-egfx--mode-setup-h)
-  (dolist (binding '(("<return>" . egfx-browser-focus-web)
+(defconst +browser-egfx-bracket-keys
+  '(("[" "「" "【" "［" "〔")
+    ("]" "」" "】" "］" "〕"))
+  "ASCII and input-method variants of the two physical bracket keys.")
+
+(defvar-local +browser-egfx--find-origin nil
+  "WebView buffer searched by the current minibuffer.")
+
+(defun +browser-egfx--find-step (backward)
+  "Search for the minibuffer text, backward when BACKWARD is non-nil."
+  (let ((origin +browser-egfx--find-origin)
+        (query (minibuffer-contents-no-properties)))
+    (when (and (buffer-live-p origin) (not (string-empty-p query)))
+      (with-current-buffer origin (egfx-browser-find query backward)))))
+
+(defun +browser-egfx/find-next ()
+  "Find the next occurrence of the text in the search prompt."
+  (interactive)
+  (+browser-egfx--find-step nil))
+
+(defun +browser-egfx/find-previous ()
+  "Find the previous occurrence of the text in the search prompt."
+  (interactive)
+  (+browser-egfx--find-step t))
+
+(defun +browser-egfx--find (backward)
+  "Read a query for the WebView and keep find keys active in the prompt."
+  (let* ((origin (current-buffer))
+         (map (make-sparse-keymap))
+         (history-add-new-input (not (bound-and-true-p egfx-browser--private))))
+    (set-keymap-parent map minibuffer-local-map)
+    (dolist (key '("C-s" "s-g" "M-g")) (keymap-set map key #'+browser-egfx/find-next))
+    (dolist (key '("C-r" "s-G" "M-G")) (keymap-set map key #'+browser-egfx/find-previous))
+    (let ((query (minibuffer-with-setup-hook
+                     (lambda () (setq-local +browser-egfx--find-origin origin))
+                   (read-from-minibuffer (if backward "Find backward: " "Find in page: ")
+                                         (bound-and-true-p egfx-browser--find-query) map nil
+                                         (and history-add-new-input 'egfx-browser--find-history)))))
+      (with-current-buffer origin (egfx-browser-find query backward)))))
+
+(defun +browser-egfx/find ()
+  "Find text in the current WebView."
+  (interactive)
+  (+browser-egfx--find nil))
+
+(defun +browser-egfx/find-backward ()
+  "Find text backward in the current WebView."
+  (interactive)
+  (+browser-egfx--find t))
+
+(defun +browser-egfx--install-portal-keys (map)
+  "Install the legacy Portal browser shortcuts in MAP."
+  (dolist (binding '(("RET" . egfx-browser-focus-web)
+                     ("<return>" . egfx-browser-focus-web)
                      ("g" . egfx-browser-reload)
-                     ("s-r" . egfx-browser-reload) ("s-l" . +browser-egfx/goto)
+                     ("s-r" . +browser/refresh-current-content) ("s-l" . +browser-egfx/goto)
                      ("s-t" . egfx-browser-open) ("s-d" . bookmark-set)
                      ("b" . +browser-egfx/load-bookmark) ("M-s-b" . +browser-egfx/load-bookmark)
                      ("B" . +browser-egfx/open-bookmark) ("s-B" . +browser-egfx/open-bookmark)
-                     ("l" . egfx-browser-back) ("s-[" . egfx-browser-back)
-                     ("r" . egfx-browser-forward) ("s-]" . egfx-browser-forward)
-                     ("C-s" . egfx-browser-find) ("s-f" . egfx-browser-find)
-                     ("C-r" . egfx-browser-find-backward) ("s-g" . egfx-browser-find-next)
+                     ("l" . egfx-browser-back)
+                     ("r" . egfx-browser-forward)
+                     ("C-s" . +browser-egfx/find) ("s-f" . +browser-egfx/find)
+                     ("C-r" . +browser-egfx/find-backward) ("s-g" . egfx-browser-find-next)
                      ("s-G" . egfx-browser-find-previous) ("s-w" . +windows/close-window)
                      ("s-." . egfx-browser-focus-emacs) ("s-p" . egfx-browser-print)
+                     ("+" . egfx-browser-zoom-in) ("=" . egfx-browser-zoom-in)
+                     ("-" . egfx-browser-zoom-out) ("0" . egfx-browser-zoom-reset)
                      ("s-=" . egfx-browser-zoom-in) ("s-+" . egfx-browser-zoom-in)
                      ("s--" . egfx-browser-zoom-out) ("s-0" . egfx-browser-zoom-reset)
                      ("q" . quit-window)
                      ("<remap> <ns-print-buffer>" . egfx-browser-print)
-                     ("<remap> <print-buffer>" . egfx-browser-print)))
+                     ("<remap> <print-buffer>" . egfx-browser-print)
+                     ("<remap> <ps-print-buffer>" . egfx-browser-print)
+                     ("<remap> <ps-print-buffer-with-faces>" . egfx-browser-print)))
     (let ((key (car binding)) (command (cdr binding)))
-      (keymap-set egfx-browser-mode-map key command)
+      (keymap-set map key command)
       (when (and (eq system-type 'darwin)
                  (eq (bound-and-true-p mac-command-modifier) 'meta)
                  (string-prefix-p "s-" key))
-        (keymap-set egfx-browser-mode-map (concat "M-" (substring key 2)) command))))
+        (keymap-set map (concat "M-" (substring key 2)) command))))
+  (cl-mapc (lambda (keys command)
+             (dolist (key keys)
+               (keymap-set map (concat "s-" key) command)
+               (when (eq (bound-and-true-p mac-command-modifier) 'meta)
+                 (keymap-set map (concat "M-" key) command))))
+           (list (append (car +browser-egfx-bracket-keys) '("{"))
+                 (append (cadr +browser-egfx-bracket-keys) '("}")))
+           '(egfx-browser-back egfx-browser-forward))
   (when (and (eq (bound-and-true-p mac-command-modifier) 'meta)
              (eq (bound-and-true-p mac-option-modifier) 'hyper))
-    (keymap-set egfx-browser-mode-map "H-M-b" #'+browser-egfx/load-bookmark))
-  (keymap-set egfx-browser-mode-map "M-w" #'+windows/close-window)
-  (keymap-set egfx-browser-mode-map "M-r" #'+browser/refresh-current-content))
+    (keymap-set map "H-M-b" #'+browser-egfx/load-bookmark))
+  (keymap-set map "M-w" #'+windows/close-window)
+  (keymap-set map "M-r" #'+browser/refresh-current-content))
+
+(with-eval-after-load 'egfx-browser
+  (add-hook 'egfx-browser-mode-hook #'+browser-egfx--mode-setup-h)
+  (+browser-egfx--install-portal-keys egfx-browser-mode-map))
 
 (provide 'app/browser/egfx)
 ;;; app/browser/egfx.el ends here
