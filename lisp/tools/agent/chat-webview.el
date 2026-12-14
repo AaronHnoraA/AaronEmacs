@@ -1502,7 +1502,9 @@ BUFFER, when supplied, is a composer being initialized."
     (with-current-buffer (+agent-webview-chat-buffer chat)
       (when (eq +agent-webview-chat--model chat)
         (setq +agent-webview-chat--model nil
-              +agent-render--projected-prose nil)))))
+              +agent-render--projected-prose nil)
+        ;; Closing the final view returns ownership of pending output to the shell.
+        (agent-shell--flush-stream-render agent-shell--state)))))
 
 (provide 'tools/agent/chat-webview)
 ;;; tools/agent/chat-webview.el ends here

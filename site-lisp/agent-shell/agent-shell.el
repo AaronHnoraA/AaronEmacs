@@ -5383,6 +5383,9 @@ CHUNK is an alist like:
     ;; Clear before rendering, which re-enters this flush.
     (map-put! state :stream-render-pending nil)
     (agent-shell--cancel-stream-render-timer state)
+    (when-let* ((parts (map-elt pending :body-parts)))
+      (map-put! pending :body
+                (mapconcat #'identity (cons (map-elt pending :body) (nreverse parts)) "")))
     (agent-shell--render-streamed-chunk state pending)))
 
 (cl-defun agent-shell--update-streamed-fragment (&key state namespace-id block-id body
@@ -5393,24 +5396,25 @@ NAMESPACE-ID, CREATE-NEW, and ABOVE-LAST-PROMPT follow
 `agent-shell--update-fragment'.  Chunks for the same fragment are
 batched while `agent-shell--stream-render-interval' is non-nil.  A
 different fragment or CREATE-NEW flushes the previous batch first."
-  (let ((chunk (list (cons :namespace-id namespace-id)
-                     (cons :block-id block-id)
-                     (cons :body body)
-                     (cons :create-new create-new)
-                     (cons :above-last-prompt above-last-prompt)))
-        (pending (map-elt state :stream-render-pending)))
-    (cond
-     ((not agent-shell--stream-render-interval)
-      (agent-shell--render-streamed-chunk state chunk))
-     ((and pending
-           (not create-new)
-           (equal (map-elt pending :namespace-id) namespace-id)
-           (equal (map-elt pending :block-id) block-id))
-      (map-put! pending :body (concat (map-elt pending :body) body)))
-     (t
-      (agent-shell--flush-stream-render state)
-      (map-put! state :stream-render-pending chunk)
-      (agent-shell--arm-stream-render-timer state)))))
+  (let ((pending (map-elt state :stream-render-pending)))
+    (if (and agent-shell--stream-render-interval pending
+             (not create-new)
+             (equal (map-elt pending :namespace-id) namespace-id)
+             (equal (map-elt pending :block-id) block-id))
+        (push body (map-elt pending :body-parts))
+      (let ((chunk (list (cons :namespace-id namespace-id)
+                         (cons :block-id block-id)
+                         (cons :body body)
+                         (cons :body-parts nil)
+                         (cons :create-new create-new)
+                         (cons :above-last-prompt above-last-prompt))))
+        (if (not agent-shell--stream-render-interval)
+            (agent-shell--render-streamed-chunk state chunk)
+          (agent-shell--flush-stream-render state)
+          (map-put! state :stream-render-pending chunk))))
+    (when (and agent-shell--stream-render-interval
+               (not (map-elt state :stream-render-timer)))
+      (agent-shell--arm-stream-render-timer state))))
 
 (cl-defun agent-shell--update-fragment (&key state namespace-id block-id label-left label-right
                                              body append create-new navigation expanded

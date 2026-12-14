@@ -16,4 +16,17 @@ Codex CLI 的流式控制器把已稳定的正文与仍在编辑的尾部分开�
 
 固定回放向一个窗格发送 629 批、每批 48 字符的追加，每批收到确认后发送下一批。桥接 JSON 从 528,014 字节降至 191,406 字节，120 次会话状态相同的刷新由 120 条桥接消息降到 0 条。8 个模拟活跃的会话隐藏 3 秒时，原生动画 tick 从 239 次降到 0 次。WebKit 27.2 中，长命令、宽表格和代码块在 365、640、800 px 的窗格内均未造成整页横向溢出。这些指标衡量界面工作量和显示边界。
 
+## macOS 能耗回放
+
+在 Mac14,5、macOS 27.2.1、Emacs 32.0.50 `93fd5a4af1bc` 上接电测试。两个前台 Cocoa 视图各跑两次，使用相同的 110 × 38 字符帧。热身后先等待约 10 秒，再由本地 ACP 模拟器每 16 ms 调度一批至多 60 字符的正文，共 30,150 字符，包含中文、标题、链接、表格和代码。回放正文的 UTF-8 SHA-256 为 `158c5c0325c2ecd901cb772a029fc335e6708f4607642e9cc36b90b469f9502a`。
+
+| 指标 | 原生 Agent Shell，两次 | WebView，两次 |
+| --- | --- | --- |
+| 持续输出的 CPU 能耗 | 19.74 / 19.89 J | 3.10 / 3.39 J |
+| 短时待机的平均 CPU 功率 | 9.31 / 8.96 mW | 11.90 / 11.86 mW |
+
+持续输出的平均 CPU 能耗降低 83.6%，短时待机平均高 2.74 mW。使用 `proc_pid_rusage` 的 `ri_energy_nj` 差值，计入 Emacs 及预热时由测试实例启动的 WebKit WebContent、GPU 和 Networking 进程的 CPU 能耗。GPU 硬件、WindowServer、屏幕和整机电量在此测量范围之外。另一次批处理 ACP 回放中，关闭隐藏缓冲区的流式计时器后，原生缓冲区写入由 143 批降到 1 批，合并正文的字符数与哈希均一致。[计数器说明](https://nosleeplab.com/notes/per-app-power-apple-silicon-mach-ticks-ri-energy-nj)
+
+独立的 10 秒 WebView 待机跟踪中，聊天发布和原生流式转录写入均为 0 次。EGFX 使用事件管道，记录到 16 次随 Emacs 重绘触发的几何同步入口。这个跟踪仅记录调用次数。
+
 原生模块取自 `egfx-browser` 的 WebView provider。把 [Webview-Canvas.el](https://github.com/AaronHnoraA/Webview-Canvas.el) 克隆到 `site-lisp/webview-canvas`，再运行 `make -C site-lisp/webview-canvas test` 构建模块并运行后端测试。`make ui-test` 覆盖 Agent Shell 投影和原生回退。Cocoa 集成用例位于 `test/agent-webview-chat-tests.el`。

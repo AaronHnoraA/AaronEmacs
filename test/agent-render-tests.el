@@ -75,6 +75,78 @@
                                     :body "[Details](https://example.org/)")
       (should (text-property-any (point-min) (point-max) 'face 'agent-shell-markdown-link)))))
 
+(ert-deftest +agent-render-projected-stream-writes-native-transcript-on-demand ()
+  (with-temp-buffer
+    (let ((major-mode 'agent-shell-mode)
+          (agent-shell-persistent-prompt-enabled nil)
+          (agent-shell--stream-render-interval 30)
+          (comint-last-output-start (copy-marker (point-min)))
+          (reply "逐字保留\n"))
+      (setq-local agent-shell--state (agent-shell--make-state :buffer (current-buffer)))
+      (setq-local +agent-render--projected-prose t)
+      (dotimes (_ 120)
+        (agent-shell--update-streamed-fragment
+         :state agent-shell--state :namespace-id "turn" :block-id "1-agent_message_chunk"
+         :body reply))
+      (unwind-protect
+          (progn
+            (should-not (map-elt agent-shell--state :stream-render-timer))
+            (should (= (point-min) (point-max)))
+            (+agent-render-flush)
+            (should-not (map-elt agent-shell--state :stream-render-pending))
+            (goto-char (point-min))
+            (should (search-forward (apply #'concat (make-list 120 reply)) nil t)))
+        (agent-shell--cancel-stream-render-timer agent-shell--state)))))
+
+(ert-deftest +agent-render-projected-stream-precedes-later-hidden-fragments ()
+  (with-temp-buffer
+    (let ((major-mode 'agent-shell-mode)
+          (agent-shell-persistent-prompt-enabled nil)
+          (agent-shell--stream-render-interval 30)
+          (comint-last-output-start (copy-marker (point-min))))
+      (setq-local agent-shell--state (agent-shell--make-state :buffer (current-buffer)))
+      (setq-local +agent-render--projected-prose t)
+      (setq-local +agent-render-policy 'visible)
+      (agent-shell--update-text :state agent-shell--state :text "Earlier prompt\n"
+                                :block-id "prompt")
+      (agent-shell--update-streamed-fragment
+       :state agent-shell--state :namespace-id "turn" :block-id "1-agent_message_chunk"
+       :body "Partial reply")
+      (unwind-protect
+          (progn
+            (agent-shell--update-fragment :state agent-shell--state :block-id "later"
+                                          :body "Later result")
+            (+agent-render-flush)
+            (goto-char (point-min))
+            (should (search-forward "Earlier prompt" nil t))
+            (should (search-forward "Partial reply" nil t))
+            (should (search-forward "Later result" nil t)))
+        (agent-shell--cancel-stream-render-timer agent-shell--state)))))
+
+(ert-deftest +agent-render-native-split-drains-projected-reply-and-resumes-streaming ()
+  (save-window-excursion
+    (with-temp-buffer
+      (let ((major-mode 'agent-shell-mode)
+            (agent-shell-persistent-prompt-enabled nil)
+            (agent-shell--stream-render-interval 30)
+            (comint-last-output-start (copy-marker (point-min))))
+        (setq-local agent-shell--state (agent-shell--make-state :buffer (current-buffer)))
+        (setq-local +agent-render--projected-prose t)
+        (agent-shell--update-streamed-fragment
+         :state agent-shell--state :block-id "1-agent_message_chunk" :body "Already streamed ")
+        (unwind-protect
+            (let ((pane (split-window (selected-window) nil 'right)))
+              (set-window-buffer pane (current-buffer))
+              (+agent-render--visible (window-frame pane))
+              (should-not (map-elt agent-shell--state :stream-render-pending))
+              (agent-shell--update-streamed-fragment
+               :state agent-shell--state :block-id "1-agent_message_chunk" :body "and continued")
+              (should (timerp (map-elt agent-shell--state :stream-render-timer)))
+              (+agent-render-flush)
+              (goto-char (point-min))
+              (should (search-forward "Already streamed and continued" nil t)))
+          (agent-shell--cancel-stream-render-timer agent-shell--state))))))
+
 (ert-deftest +agent-render-fifo-is-bounded-and-replay-is-ordered ()
   (with-temp-buffer
     (setq-local +agent-render-policy 'never)
