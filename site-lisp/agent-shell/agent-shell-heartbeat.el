@@ -34,12 +34,17 @@
   (require 'cl-lib))
 (require 'map)
 
-(cl-defun agent-shell-heartbeat-make (&key start (beats-per-second 10) on-heartbeat)
+(defvar agent-shell-heartbeat--observed nil
+  "Active heartbeats that depend on window visibility.")
+
+(cl-defun agent-shell-heartbeat-make (&key start (beats-per-second 10) on-heartbeat visible-p)
   "Create a heartbeat timer.
 
 START when non-nil, starts internal timer immediately.
 BEATS-PER-SECOND determines the timer frequency.
 ON-HEARTBEAT is a callback function invoked on each timer tick.
+VISIBLE-P, when supplied, is a predicate that enables periodic ticks
+only while the corresponding display is visible.
 
 Of the form:
 
@@ -54,6 +59,7 @@ Returns an alist of the form:
   ((:heartbeat-timer)
    (:beats-per-second)
    (:on-heartbeat)
+   (:visible-p)
    (:value)
    (:status))"
   (unless on-heartbeat
@@ -61,11 +67,44 @@ Returns an alist of the form:
   (let* ((heartbeat-state (list (cons :heartbeat-timer nil)
                                 (cons :beats-per-second beats-per-second)
                                 (cons :on-heartbeat on-heartbeat)
+                                (cons :visible-p visible-p)
                                 (cons :value nil)
                                 (cons :status nil))))
     (when start
       (agent-shell-heartbeat-start :heartbeat heartbeat-state))
     heartbeat-state))
+
+(defun agent-shell-heartbeat--visible-p (heartbeat)
+  (if-let* ((visible-p (map-elt heartbeat :visible-p)))
+      (funcall visible-p)
+    t))
+
+(defun agent-shell-heartbeat--disarm (heartbeat)
+  (when-let* ((timer (map-elt heartbeat :heartbeat-timer)))
+    (when (timerp timer) (cancel-timer timer))
+    (map-put! heartbeat :heartbeat-timer nil)))
+
+(defun agent-shell-heartbeat--tick (heartbeat)
+  (when-let* ((value (map-elt heartbeat :value)))
+    (if (agent-shell-heartbeat--visible-p heartbeat)
+        (progn
+          (map-put! heartbeat :status 'busy)
+          (map-put! heartbeat :value (1+ value))
+          (funcall (map-elt heartbeat :on-heartbeat) (map-elt heartbeat :value) 'busy))
+      (agent-shell-heartbeat--disarm heartbeat))))
+
+(defun agent-shell-heartbeat--arm (heartbeat)
+  (when (and (map-elt heartbeat :value) (not (timerp (map-elt heartbeat :heartbeat-timer))))
+    (map-put! heartbeat :heartbeat-timer
+              (run-at-time 0 (/ 1.0 (map-elt heartbeat :beats-per-second))
+                           #'agent-shell-heartbeat--tick heartbeat))))
+
+(defun agent-shell-heartbeat--refresh (&rest _)
+  "Resume visible animations and suspend hidden ones on window or focus changes."
+  (dolist (heartbeat agent-shell-heartbeat--observed)
+    (if (agent-shell-heartbeat--visible-p heartbeat)
+        (agent-shell-heartbeat--arm heartbeat)
+      (agent-shell-heartbeat--disarm heartbeat))))
 
 (cl-defun agent-shell-heartbeat-start (&key heartbeat)
   "Start a heartbeat timer if not already started.
@@ -74,22 +113,19 @@ HEARTBEAT is the heartbeat state alist.
 
 Returns the heartbeat alist with the timer started."
   (when heartbeat
-    (unless (and (map-elt heartbeat :heartbeat-timer)
-                 (timerp (map-elt heartbeat :heartbeat-timer)))
+    (unless (map-elt heartbeat :value)
       (map-put! heartbeat :status 'started)
       (map-put! heartbeat :value 0)
       (funcall (map-elt heartbeat :on-heartbeat)
                (map-elt heartbeat :value)
                (map-elt heartbeat :status))
-      (map-put! heartbeat :heartbeat-timer
-                (run-at-time 0 (/ 1.0 (map-elt heartbeat :beats-per-second))
-                             (lambda ()
-                               (when-let* ((value (map-elt heartbeat :value)))
-                                 (map-put! heartbeat :status 'busy)
-                                 (map-put! heartbeat :value (1+ value))
-                                 (funcall (map-elt heartbeat :on-heartbeat)
-                                          (map-elt heartbeat :value)
-                                          (map-elt heartbeat :status)))))))
+      (when (and (map-elt heartbeat :value) (map-elt heartbeat :visible-p))
+        (unless agent-shell-heartbeat--observed
+          (add-hook 'window-state-change-functions #'agent-shell-heartbeat--refresh)
+          (add-function :after after-focus-change-function #'agent-shell-heartbeat--refresh))
+        (push heartbeat agent-shell-heartbeat--observed))
+      (when (agent-shell-heartbeat--visible-p heartbeat)
+        (agent-shell-heartbeat--arm heartbeat)))
     heartbeat))
 
 (cl-defun agent-shell-heartbeat-stop (&key heartbeat)
@@ -99,10 +135,12 @@ HEARTBEAT is the heartbeat state alist.
 
 Returns the heartbeat with latest state."
   (when heartbeat
-    (when-let* ((timer (map-elt heartbeat :heartbeat-timer)))
-      (when (timerp timer)
-        (cancel-timer timer))
-      (map-put! heartbeat :heartbeat-timer nil))
+    (agent-shell-heartbeat--disarm heartbeat)
+    (when (memq heartbeat agent-shell-heartbeat--observed)
+      (setq agent-shell-heartbeat--observed (delq heartbeat agent-shell-heartbeat--observed))
+      (unless agent-shell-heartbeat--observed
+        (remove-hook 'window-state-change-functions #'agent-shell-heartbeat--refresh)
+        (remove-function after-focus-change-function #'agent-shell-heartbeat--refresh)))
     (map-put! heartbeat :status 'ended)
     (map-put! heartbeat :value nil)
     (when-let* ((callback (map-elt heartbeat :on-heartbeat)))

@@ -5110,6 +5110,7 @@ variable (see makunbound)"))
       (setq-local agent-shell--state (agent-shell--make-state
                                       :buffer shell-buffer
                                       :heartbeat (agent-shell-heartbeat-make
+                                                  :visible-p (lambda () (get-buffer-window shell-buffer 'visible))
                                                   :on-heartbeat
                                                   (agent-shell--make-heartbeat-handler shell-buffer))
                                       :client-maker (map-elt config :client-maker)

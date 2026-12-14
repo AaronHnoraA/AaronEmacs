@@ -568,7 +568,10 @@
         row.status === 'pending' ? 'Pending' : '';
       const kind = {read: 'Read', search: 'Search', execute: 'Run', edit: 'Edit', fetch: 'Fetch'}[row.toolKind];
       const label = [progress, kind, row.title || 'Tool'].filter(Boolean).join(' · ');
-      if (tool.summary.textContent !== label) tool.summary.textContent = label;
+      if (tool.summary.textContent !== label) {
+        tool.summary.textContent = label;
+        tool.summary.title = label;
+      }
       tool.summary.className = row.status || '';
     } else if (row.kind === 'thought') {
       const thought = row.disclosure = disclosure(row, old);
@@ -678,7 +681,7 @@
       missedRows = false;
       follow = true;
     }
-    state = packet;
+    state = packet.retainMetadata ? {...state, ...packet} : packet;
     let complete = true;
     for (const input of packet.rows ?? []) {
       const old = rows.get(input.id);
@@ -703,7 +706,7 @@
         }
       }
     }
-    renderChrome();
+    if (!packet.retainMetadata) renderChrome();
     updateHistoryControls();
     if (follow) pinTail();
     else restoreReadingAnchor(anchor);

@@ -45,7 +45,7 @@
   archive evicted)
 
 (cl-defstruct (+agent-webview-chat-view (:constructor +agent-webview-chat--make-view))
-  chat transcript editable host revision prose in-flight typography)
+  chat transcript editable host revision prose metadata first history-epoch in-flight typography)
 
 (defvar-local +agent-webview-chat--model nil)
 (defvar +agent-webview-chat--models nil)
@@ -58,15 +58,14 @@
 (defconst +agent-webview-chat--row-limit 40)
 (defconst +agent-webview-chat--body-limit 1024)
 (defconst +agent-webview-chat--recent-character-budget (* 128 1024))
-(defconst +agent-webview-chat--stream-interval (/ 1.0 30))
+(defconst +agent-webview-chat--stream-interval 0.05)
 
 (defun +agent-webview-chat--text (text &optional limit)
   "Return plain TEXT within LIMIT characters."
-  (let ((text (if (stringp text) (substring-no-properties text) ""))
-        (limit (or limit +agent-webview-chat--body-limit)))
-    (if (> (length text) limit)
-        (concat (substring text 0 (- limit 1)) "…")
-      text)))
+  (let ((limit (or limit +agent-webview-chat--body-limit)))
+    (cond ((not (stringp text)) "")
+          ((<= (length text) limit) (substring-no-properties text))
+          (t (concat (substring-no-properties text 0 (1- limit)) "…")))))
 
 (defun +agent-webview-chat--insert (chat kind body &optional title status target)
   "Insert a stable transcript cell and mark it changed."
@@ -199,8 +198,10 @@
 
 (defun +agent-webview-chat--event (chat payload)
   "Apply Agent Shell PAYLOAD and schedule one transcript batch."
-  (let ((data (map-elt payload :data)))
-    (pcase (map-elt payload :event)
+  (let ((data (map-elt payload :data))
+        (event (map-elt payload :event))
+        first-prose)
+    (pcase event
       ('init-finished (setf (+agent-webview-chat-status chat) "Ready"))
       ('prompt-ready (+agent-webview-chat--narrow-draft chat))
       ('session-restored (+agent-webview-chat--restore chat))
@@ -210,9 +211,11 @@
        (+agent-webview-chat--receive chat "user"
                                       (string-trim-right (or (map-elt data :prompt) "") "[\r\n]+") t))
       ((or 'agent-message-chunk 'agent-thought-chunk)
-       (+agent-webview-chat--receive
-        chat (if (eq (map-elt payload :event) 'agent-thought-chunk) "thought" "reply")
-        (or (map-elt data :markdown) (map-elt data :text-chunk)) (map-elt data :new-message)))
+       (let ((previous (+agent-webview-chat-active chat)))
+         (+agent-webview-chat--receive
+          chat (if (eq event 'agent-thought-chunk) "thought" "reply")
+          (or (map-elt data :markdown) (map-elt data :text-chunk)) (map-elt data :new-message))
+         (setq first-prose (not (eq previous (+agent-webview-chat-active chat))))))
       ('tool-call-update
        (when-let* ((key (map-elt data :tool-call-id)) (tool (map-elt data :tool-call)))
          (let* ((status (map-elt tool :status))
@@ -255,11 +258,11 @@
        (+agent-webview-chat--finish-prose chat)
        (setf (+agent-webview-chat-status chat) "Error")
        (+agent-webview-chat--insert chat "error" (map-elt data :message) "Error"))
-      ('clean-up (+agent-webview-chat--close chat))))
-  (when (+agent-webview-chat-views chat)
-    (+agent-webview-chat--schedule
-     chat (memq (map-elt payload :event)
-                '(input-submitted permission-request permission-response turn-complete error session-restored)))))
+      ('clean-up (+agent-webview-chat--close chat)))
+    (when (+agent-webview-chat-views chat)
+      (+agent-webview-chat--schedule
+       chat (or first-prose
+                (memq event '(input-submitted permission-request permission-response turn-complete error session-restored)))))))
 
 (defun +agent-webview-chat--transcript-end ()
   "Return the end of the native transcript before the live prompt."
@@ -398,7 +401,9 @@
                   :rows (vconcat (nreverse (cl-loop for row in rows
                                                    when (or (null since) (> (plist-get row :revision) since))
                                                    collect (+agent-webview-chat--wire-row row prose)))))
-            (or metadata (+agent-webview-chat--metadata chat)))))
+            (if (eq metadata 'unchanged)
+                '(:retainMetadata t)
+              (or metadata (+agent-webview-chat--metadata chat))))))
 
 (defun +agent-webview-chat--can-update-p (view)
   (let ((host (+agent-webview-chat-view-host view)))
@@ -411,10 +416,16 @@
   (let ((host (+agent-webview-chat-view-host view)))
     (when (and (not (timerp (+agent-webview-chat-timer chat)))
                (+agent-webview-chat--can-update-p view))
-      (let* ((packet (+agent-webview-chat--packet chat
+      (let* ((metadata (or metadata (+agent-webview-chat--metadata chat)))
+             (unchanged (and (+agent-webview-chat-view-revision view)
+                             (equal metadata (+agent-webview-chat-view-metadata view))))
+             (packet (+agent-webview-chat--packet chat
                                                  (+agent-webview-chat-view-revision view)
-                                                 (+agent-webview-chat-view-prose view) metadata))
+                                                 (+agent-webview-chat-view-prose view)
+                                                 (if unchanged 'unchanged metadata)))
              (revision (plist-get packet :revision))
+             (first (plist-get packet :first))
+             (epoch (plist-get packet :historyEpoch))
              ;; Only the most recent prose row can receive another append.
              ;; Capture its length before sending because the row remains live.
              (row (seq-find (lambda (row) (member (plist-get row :kind) '("reply" "thought" "history")))
@@ -422,22 +433,28 @@
              (prose (when row
                       (list (plist-get row :id) (plist-get row :revision)
                             (length (plist-get row :body))))))
-        (setf (+agent-webview-chat-view-in-flight view) t)
-        (condition-case err
-            (webview-canvas-request
-             host "chat/update" (+agent-webview-chat--packet-for-view packet view)
-             (lambda (complete error)
-               (let ((accepted (and (not error) (eq complete t))))
-                 (setf (+agent-webview-chat-view-in-flight view) nil
-                       (+agent-webview-chat-view-revision view) (when accepted revision)
-                       (+agent-webview-chat-view-prose view) (when accepted prose)))
-               (when (and (not error) (memq view (+agent-webview-chat-views chat))
-                          (or (eq complete :false)
-                              (< revision (+agent-webview-chat-revision chat))))
-                 (+agent-webview-chat--send-view chat view))))
-          (error
-           (setf (+agent-webview-chat-view-in-flight view) nil)
-           (message "WebView chat update: %s" (error-message-string err))))))))
+        (unless (and unchanged (seq-empty-p (plist-get packet :rows))
+                     (eql first (+agent-webview-chat-view-first view))
+                     (eql epoch (+agent-webview-chat-view-history-epoch view)))
+          (setf (+agent-webview-chat-view-in-flight view) t)
+          (condition-case err
+              (webview-canvas-request
+               host "chat/update" (+agent-webview-chat--packet-for-view packet view)
+               (lambda (complete error)
+                 (let ((accepted (and (not error) (eq complete t))))
+                   (setf (+agent-webview-chat-view-in-flight view) nil
+                         (+agent-webview-chat-view-revision view) (when accepted revision)
+                         (+agent-webview-chat-view-prose view) (when accepted prose)
+                         (+agent-webview-chat-view-metadata view) (when accepted metadata)
+                         (+agent-webview-chat-view-first view) (when accepted first)
+                         (+agent-webview-chat-view-history-epoch view) (when accepted epoch)))
+                 (when (and (not error) (memq view (+agent-webview-chat-views chat))
+                            (or (eq complete :false)
+                                (< revision (+agent-webview-chat-revision chat))))
+                   (+agent-webview-chat--send-view chat view))))
+            (error
+             (setf (+agent-webview-chat-view-in-flight view) nil)
+             (message "WebView chat update: %s" (error-message-string err)))))))))
 
 (defun +agent-webview-chat--publish (chat)
   "Send one bounded update to each active WebView view of CHAT."

@@ -12,4 +12,8 @@
 
 Codex CLI 的流式控制器把已稳定的正文与仍在编辑的尾部分开，帧调度器合并密集的刷新请求。WebView 采用同样的分工，稳定段追加到页面，未稳定的内容先显示文本，回合结束再渲染完整 Markdown。连续的读取与搜索合并成可展开摘要。上下文余量读取 ACP 提供商的 token 用量，压缩沿用提供商自己的会话机制。[流式控制器](https://github.com/openai/codex/blob/main/codex-rs/tui/src/streaming/controller.rs) · [帧调度器](https://github.com/openai/codex/blob/main/codex-rs/tui/src/tui/frame_requester.rs) · [上下文压缩](https://github.com/openai/codex/blob/main/codex-rs/core/src/compact_remote_v2.rs)
 
+窄窗格里的命令摘要以单行显示，完整命令可展开查看。长代码和表格在各自的内容区域滚动，顶部控件、状态行和发送按钮留在窗格内。持续输出合并为约每秒 20 批，首批正文和交互请求及时发布。同一窗格确认过的元数据可用于后续增量。原生聊天隐藏后暂停动画，显示后恢复。
+
+固定回放向一个窗格发送 629 批、每批 48 字符的追加，每批收到确认后发送下一批。桥接 JSON 从 528,014 字节降至 191,406 字节，120 次会话状态相同的刷新由 120 条桥接消息降到 0 条。8 个模拟活跃的会话隐藏 3 秒时，原生动画 tick 从 239 次降到 0 次。WebKit 27.2 中，长命令、宽表格和代码块在 365、640、800 px 的窗格内均未造成整页横向溢出。这些指标衡量界面工作量和显示边界。
+
 原生模块取自 `egfx-browser` 的 WebView provider。把 [Webview-Canvas.el](https://github.com/AaronHnoraA/Webview-Canvas.el) 克隆到 `site-lisp/webview-canvas`，再运行 `make -C site-lisp/webview-canvas test` 构建模块并运行后端测试。`make ui-test` 覆盖 Agent Shell 投影和原生回退。Cocoa 集成用例位于 `test/agent-webview-chat-tests.el`。
